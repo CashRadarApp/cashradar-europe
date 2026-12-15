@@ -1,0 +1,182 @@
+const POINTS_PER_EURO = 1000;
+const COUNTRIES = new Set(["FR", "BE", "ES", "DE"]);
+const LANGUAGES = new Set(["fr", "en", "es", "de"]);
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+function cors(response) {
+  const h = new Headers(response.headers);
+  h.set("access-control-allow-origin", "*");
+  h.set("access-control-allow-methods", "GET,POST,OPTIONS");
+  h.set("access-control-allow-headers", "content-type,authorization,x-admin-secret,x-partner-signature");
+  return new Response(response.body, { status: response.status, headers: h });
+}
+function hex(bytes) { return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, "0")).join(""); }
+async function hmacHex(secret, message) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
+}
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+async function telegramUser(request, env) {
+  const raw = request.headers.get("authorization") || "";
+  const initData = raw.startsWith("tma ") ? raw.slice(4) : "";
+  if (!initData || !env.TELEGRAM_BOT_TOKEN) throw new Error("telegram_auth_required");
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) throw new Error("telegram_auth_invalid");
+  params.delete("hash");
+  const pairs = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k,v]) => `${k}=${v}`);
+  const dataCheckString = pairs.join("\n");
+  const secretKey = await crypto.subtle.importKey("raw", new TextEncoder().encode("WebAppData"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const secret = await crypto.subtle.sign("HMAC", secretKey, new TextEncoder().encode(env.TELEGRAM_BOT_TOKEN));
+  const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const calculated = hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(dataCheckString)));
+  if (!safeEqual(calculated, hash)) throw new Error("telegram_auth_invalid");
+  const authDate = Number(params.get("auth_date") || 0);
+  if (!authDate || Math.abs(Date.now()/1000 - authDate) > 86400) throw new Error("telegram_auth_expired");
+  let user;
+  try { user = JSON.parse(params.get("user") || "{}"); } catch { throw new Error("telegram_user_invalid"); }
+  if (!user.id) throw new Error("telegram_user_invalid");
+  return user;
+}
+async function requireUser(request, env) {
+  const u = await telegramUser(request, env);
+  await env.DB.prepare(`
+    INSERT INTO users (telegram_id, username, first_name)
+    VALUES (?, ?, ?)
+    ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name, updated_at=CURRENT_TIMESTAMP
+  `).bind(String(u.id), u.username || null, u.first_name || null).run();
+  return String(u.id);
+}
+async function balance(env, id) {
+  const row = await env.DB.prepare("SELECT COALESCE(SUM(points),0) AS points FROM points_ledger WHERE telegram_id=?").bind(id).first();
+  return Number(row?.points || 0);
+}
+function admin(request, env) {
+  return !!env.ADMIN_SECRET && safeEqual(request.headers.get("x-admin-secret") || "", env.ADMIN_SECRET);
+}
+async function handle(request, env) {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  if (path === "/api/health") return json({ ok: true, app: "CashRadar Europe", version: "1.0.0" });
+
+  if (path === "/api/partner/complete" && request.method === "POST") {
+    const raw = await request.text();
+    const sig = request.headers.get("x-partner-signature") || "";
+    if (!env.PARTNER_WEBHOOK_SECRET || !safeEqual(await hmacHex(env.PARTNER_WEBHOOK_SECRET, raw), sig)) return json({ error: "invalid_partner_signature" }, 401);
+    let body;
+    try { body = JSON.parse(raw); } catch { return json({ error: "invalid_json" }, 400); }
+    if (!body.event_id || !body.telegram_user_id || !Number.isInteger(Number(body.mission_id)) || !COUNTRIES.has(body.country)) return json({ error: "invalid_event" }, 400);
+    const mission = await env.DB.prepare("SELECT * FROM missions WHERE id=? AND active=1").bind(Number(body.mission_id)).first();
+    if (!mission || (mission.country !== "ALL" && mission.country !== body.country)) return json({ error: "mission_not_eligible" }, 404);
+    const start = await env.DB.prepare("SELECT * FROM mission_starts WHERE telegram_id=? AND mission_id=? AND status='started'").bind(String(body.telegram_user_id), mission.id).first();
+    if (!start) return json({ error: "mission_not_started" }, 409);
+    if (mission.awarded_points + mission.points > mission.budget_points) return json({ error: "mission_budget_exhausted" }, 409);
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO partner_events(event_id) VALUES(?)").bind(String(body.event_id)),
+        env.DB.prepare("INSERT INTO points_ledger(telegram_id,mission_id,event_id,points,description) VALUES(?,?,?,?,?)").bind(String(body.telegram_user_id), mission.id, String(body.event_id), mission.points, `Mission: ${mission.title}`),
+        env.DB.prepare("UPDATE mission_starts SET status='completed', completed_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND mission_id=?").bind(String(body.telegram_user_id), mission.id),
+        env.DB.prepare("UPDATE missions SET awarded_points=awarded_points+? WHERE id=?").bind(mission.points, mission.id)
+      ]);
+    } catch { return json({ error: "duplicate_or_database_error" }, 409); }
+    return json({ ok: true, credited_points: mission.points });
+  }
+
+  if (path.startsWith("/api/admin/")) {
+    if (!admin(request, env)) return json({ error: "admin_unauthorized" }, 401);
+    if (path === "/api/admin/missions" && request.method === "GET") {
+      const rows = await env.DB.prepare("SELECT * FROM missions ORDER BY id DESC").all();
+      return json(rows.results || []);
+    }
+    if (path === "/api/admin/missions" && request.method === "POST") {
+      const b = await request.json();
+      const valid = b.title && b.description && ["FR","BE","ES","DE","ALL"].includes(b.country) && ["free","vip"].includes(b.tier) && Number.isInteger(b.points) && b.points > 0 && b.partner && /^https:\/\/.*/.test(b.url || "") && Number.isInteger(b.budget_points) && b.budget_points >= b.points;
+      if (!valid) return json({ error: "invalid_mission_fields" }, 400);
+      const r = await env.DB.prepare(`INSERT INTO missions(title,description,country,tier,points,partner,url,budget_points,verification,active) VALUES(?,?,?,?,?,?,?,?, 'partner_webhook', ?)`).
+        bind(b.title, b.description, b.country, b.tier, b.points, b.partner, b.url, b.budget_points, b.active === true ? 1 : 0).run();
+      return json({ ok: true, id: r.meta.last_row_id });
+    }
+    if (path === "/api/admin/withdrawals" && request.method === "GET") {
+      const rows = await env.DB.prepare("SELECT * FROM withdrawals ORDER BY id DESC LIMIT 200").all();
+      return json(rows.results || []);
+    }
+    const match = path.match(/^\/api\/admin\/withdrawals\/(\d+)\/status$/);
+    if (match && request.method === "POST") {
+      const b = await request.json();
+      if (!["approved","rejected","paid"].includes(b.status)) return json({ error: "invalid_status" }, 400);
+      await env.DB.prepare("UPDATE withdrawals SET status=? WHERE id=?").bind(b.status, Number(match[1])).run();
+      return json({ ok: true, note: "Status only; no payment was executed." });
+    }
+    return json({ error: "admin_route_not_found" }, 404);
+  }
+
+  let userId;
+  try { userId = await requireUser(request, env); }
+  catch (e) { return json({ error: e.message || "authentication_failed" }, 401); }
+
+  if (path === "/api/me" && request.method === "GET") {
+    const user = await env.DB.prepare("SELECT telegram_id,username,first_name,language,country,membership,created_at FROM users WHERE telegram_id=?").bind(userId).first();
+    const points = await balance(env, userId);
+    return json({ user, points, euros: (points / POINTS_PER_EURO).toFixed(2), points_per_euro: POINTS_PER_EURO });
+  }
+  if (path === "/api/profile" && request.method === "POST") {
+    const b = await request.json();
+    if (!COUNTRIES.has(b.country) || !LANGUAGES.has(b.language)) return json({ error: "invalid_profile" }, 400);
+    await env.DB.prepare("UPDATE users SET country=?,language=?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=?").bind(b.country,b.language,userId).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/missions" && request.method === "GET") {
+    const user = await env.DB.prepare("SELECT country,membership FROM users WHERE telegram_id=?").bind(userId).first();
+    const rows = await env.DB.prepare(`SELECT id,title,description,country,tier,points,partner,url FROM missions
+      WHERE active=1 AND (country=? OR country='ALL') AND (tier='free' OR ?='vip')
+      ORDER BY id DESC`).bind(user.country,user.membership).all();
+    return json(rows.results || []);
+  }
+  if (path === "/api/missions/start" && request.method === "POST") {
+    const b = await request.json();
+    const mission = await env.DB.prepare("SELECT * FROM missions WHERE id=? AND active=1").bind(Number(b.mission_id)).first();
+    if (!mission) return json({ error: "mission_not_found" }, 404);
+    const user = await env.DB.prepare("SELECT country,membership FROM users WHERE telegram_id=?").bind(userId).first();
+    if (mission.country !== "ALL" && mission.country !== user.country) return json({ error: "country_not_eligible" }, 403);
+    if (mission.tier === "vip" && user.membership !== "vip") return json({ error: "vip_required" }, 403);
+    try {
+      await env.DB.prepare("INSERT INTO mission_starts(telegram_id,mission_id) VALUES(?,?)").bind(userId, mission.id).run();
+    } catch { return json({ error: "mission_already_started" }, 409); }
+    return json({ ok: true, partner_url: mission.url, note: "La mission sera créditée uniquement après confirmation authentifiée du partenaire." });
+  }
+  if (path === "/api/withdrawals" && request.method === "POST") {
+    return json({ error: "withdrawals_not_enabled_yet", note: "Les retraits seront activés après intégration d'un prestataire de paiement sécurisé et vérification réglementaire." }, 503);
+  }
+  if (path === "/api/withdrawals" && request.method === "GET") {
+    const rows = await env.DB.prepare("SELECT id,points,status,created_at FROM withdrawals WHERE telegram_id=? ORDER BY id DESC").bind(userId).all();
+    return json(rows.results || []);
+  }
+  if (path === "/api/ledger" && request.method === "GET") {
+    const rows = await env.DB.prepare("SELECT points,description,created_at FROM points_ledger WHERE telegram_id=? ORDER BY id DESC LIMIT 100").bind(userId).all();
+    return json(rows.results || []);
+  }
+  return json({ error: "not_found" }, 404);
+}
+export default {
+  async fetch(request, env) {
+    try {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith("/api/")) return cors(await handle(request, env));
+      return env.ASSETS.fetch(request);
+    } catch (e) {
+      return cors(json({ error: "server_error", detail: e.message }, 500));
+    }
+  }
+};
