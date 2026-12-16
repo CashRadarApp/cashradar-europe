@@ -391,12 +391,7 @@ async function updateAdminWithdrawal(id,status){
 }
 
 $("refreshAdmin").onclick = loadAdminWithdrawals;
- if(name==="vip" && currentMembership==="vip"){
-  loadVipProgress();
-  loadVipTabMissions();
-  loadQuizzes("vipQuizzes");
- }
-}
+
 }
 
 document.querySelectorAll(".tabs [data-tab]").forEach(button=>{
