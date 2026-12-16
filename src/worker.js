@@ -1,4 +1,5 @@
 import { handleVisitRoutes } from "./worker_visits.js";
+
 const EUROS_PER_POINT = 2.50;
 const FREE_DAILY_LIMIT = 15;
 const VIP_DAILY_LIMIT = 41;
@@ -129,6 +130,11 @@ async function handle(request, env) {
   let userId;
   try { userId = await requireUser(request, env); }
   catch (e) { return json({ error: e.message || "authentication_failed" }, 401); }
+
+  // AJOUT : branche les routes des missions de visite
+  const visitResponse = await handleVisitRoutes(request, env, userId);
+  if (visitResponse) return visitResponse;
+  // FIN DE L'AJOUT
 
   if (path === "/api/me" && request.method === "GET") {
     const user = await env.DB.prepare("SELECT telegram_id,username,first_name,language,country,membership,created_at FROM users WHERE telegram_id=?").bind(userId).first();
