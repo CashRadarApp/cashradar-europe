@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="fr">
 <head>
@@ -27,6 +28,7 @@ main{max-width:620px;margin:auto;padding:14px 14px calc(100px + env(safe-area-in
 .pill{font-size:11px;padding:5px 9px;border-radius:20px;background:#1e4732;color:#8ee4b1;white-space:nowrap}
 .pill.vip{background:#45371a;color:#f5d58a}
 .pill.done{background:#173d2b;color:#8ee4b1}
+.pill.pending{background:#443719;color:#f5d58a}
 .points{color:#69dfa0;font-weight:800}
 .field,select{width:100%;background:#0d1b14;border:1px solid var(--line);border-radius:10px;padding:11px;color:#fff;margin-top:6px}
 .hidden{display:none!important}
@@ -39,11 +41,12 @@ h3{font-size:15px;margin:0 0 6px}
 .filters{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0}
 .filters .btn{margin:0;padding:11px 6px;font-size:12px}
 .filters .selected{outline:1px solid var(--green);background:#24533a}
-.mission-card{display:grid;gap:8px}
+.mission-card{display:grid;gap:10px}
 .mission-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .mission-icon{font-size:22px;flex:none}
 .mission-title{font-weight:750;line-height:1.3}
-.mission-desc{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.mission-desc{margin:5px 0 0;color:var(--muted);font-size:13px;line-height:1.5;white-space:pre-wrap}
+.mission-instructions{margin-top:8px;padding:10px;background:#0d1b14;border-radius:10px;font-size:13px;line-height:1.5}
 .countdown{font-variant-numeric:tabular-nums;color:#b8f1cd;font-weight:750}
 label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
 @media(min-width:560px){main{padding-left:18px;padding-right:18px}}
@@ -67,7 +70,7 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
 </section>
 
 <div class="notice">
- Les actions sur YouTube, Snapchat ou Telegram ne sont pas vérifiées automatiquement. La confirmation d'une mission repose sur la déclaration du membre.
+ Les actions sur YouTube, Snapchat ou Telegram ne sont pas vérifiées automatiquement. La validation des missions de visite repose sur une déclaration du membre. Les missions partenaires nécessitent une confirmation externe.
 </div>
 
 <section id="missionsView">
@@ -92,16 +95,19 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
   <div class="empty">Chargement des missions…</div>
  </div>
 </section>
+
 <section id="walletView" class="hidden">
  <h2>👛 Mon portefeuille</h2>
  <div class="card">
   <div class="muted">Solde disponible</div>
   <div class="balance"><span id="walletEuros">0,00</span> €</div>
-  <p class="small">La valeur affichée est indicative. Les paiements réels ne sont pas encore connectés.</p>
+  <div class="small"><span id="walletPoints">0</span> points disponibles</div>
+  <p class="small">Valeur indicative : 1 point = 2,50 €. Les paiements réels ne sont pas encore connectés.</p>
  </div>
 
  <h2>Demander un retrait</h2>
  <div class="card">
+  <p class="small">Minimum : <strong>800 points, soit 2 000 €</strong>.</p>
   <label>Nombre de points
    <input id="withdrawPoints" class="field" type="number" min="800" step="1" placeholder="800">
   </label>
@@ -115,11 +121,13 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
    <input id="payoutDetails" class="field" placeholder="Référence de suivi">
   </label>
   <button class="btn" id="withdrawBtn">Envoyer la demande</button>
-  <p class="small">Cette demande sera enregistrée pour suivi. Aucun paiement ne sera exécuté tant que le système de paiement n'est pas activé. Ne saisis pas de coordonnées bancaires ici.</p>
+  <p class="small">Cette demande sera enregistrée pour suivi. Aucun paiement ne sera exécuté automatiquement. Ne saisis pas de coordonnées bancaires ici.</p>
  </div>
 
  <h2>Historique des demandes</h2>
- <div id="withdrawals" class="list"></div>
+ <div id="withdrawals" class="list">
+  <div class="empty">Chargement de l'historique…</div>
+ </div>
 </section>
 
 <section id="vipView" class="hidden">
@@ -127,7 +135,7 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
  <div class="card">
   <span class="pill vip">PREMIUM</span>
   <h3 style="margin-top:10px">Missions réservées aux membres VIP</h3>
-  <p class="muted">L'accès VIP permet de consulter jusqu'à 41 missions quotidiennes. Les missions sont distinctes de la sélection gratuite.</p>
+  <p class="muted">L'accès VIP permet de consulter jusqu'à 41 missions quotidiennes.</p>
   <p id="vipStatus" class="small">Le statut VIP est géré par un administrateur.</p>
   <button class="btn" id="goVipMissions">Afficher les missions VIP</button>
   <p class="small">L'achat d'un abonnement VIP n'est pas encore activé.</p>
@@ -168,40 +176,56 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
 </nav>
 
 <script>
-const tg=window.Telegram?.WebApp;
+const MIN_WITHDRAWAL_POINTS = 800;
+const EUROS_PER_POINT = 2.50;
+
+const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
 
-const initData=tg?.initData||"";
-const headers={
+const initData = tg?.initData || "";
+const headers = {
  "content-type":"application/json",
  "authorization":"tma "+initData
 };
 
-const $=id=>document.getElementById(id);
+const $ = id => document.getElementById(id);
 
-let activeCategory="visit";
-let activeTier="free";
-let refreshAt=null;
-let countdownTimer=null;
+let activeCategory = "visit";
+let activeTier = "free";
+let refreshAt = null;
+let countdownTimer = null;
+let currentPoints = 0;
 
 function money(n){
- return Number(n||0).toFixed(2).replace(".",",");
+ return Number(n || 0).toFixed(2).replace(".",",");
 }
 
 function notify(msg){
- if(tg?.showAlert)tg.showAlert(msg);
+ if(tg?.showAlert) tg.showAlert(msg);
  else alert(msg);
 }
 
 async function api(path,opts={}){
- const r=await fetch(path,{
+ const response = await fetch(path,{
   ...opts,
-  headers:{...headers,...(opts.headers||{})}
+  headers:{...headers,...(opts.headers || {})}
  });
- const d=await r.json();
- if(!r.ok)throw new Error(d.error||"Erreur");
- return d;
+
+ let data;
+ try{
+  data = await response.json();
+ }catch{
+  throw new Error("Réponse invalide du serveur.");
+ }
+
+ if(!response.ok){
+  const error = new Error(data.error || "Erreur serveur");
+  error.data = data;
+  throw error;
+ }
+
+ return data;
 }
 
 function tab(name){
@@ -209,53 +233,57 @@ function tab(name){
   $(x+"View").classList.toggle("hidden",x!==name);
  });
 
- document.querySelectorAll("[data-tab]").forEach(b=>{
-  b.classList.toggle("active",b.dataset.tab===name);
+ document.querySelectorAll("[data-tab]").forEach(button=>{
+  button.classList.toggle("active",button.dataset.tab===name);
  });
 
- if(name==="wallet")loadWithdrawals();
+ if(name==="wallet"){
+  loadWithdrawals();
+ }
 }
 
-document.querySelectorAll("[data-tab]").forEach(b=>{
- b.addEventListener("click",()=>tab(b.dataset.tab));
+document.querySelectorAll(".tabs [data-tab]").forEach(button=>{
+ button.addEventListener("click",()=>tab(button.dataset.tab));
 });
 
 function setFilter(category,tier="free"){
- activeCategory=category;
- activeTier=tier;
+ activeCategory = category;
+ activeTier = tier;
 
- document.querySelectorAll("[data-category]").forEach(b=>{
-  const selected=
-   b.dataset.category===category &&
-   (category==="discovery" || (b.dataset.tier||"free")===tier);
+ document.querySelectorAll("[data-category]").forEach(button=>{
+  const selected =
+   button.dataset.category===category &&
+   (category==="discovery" || (button.dataset.tier || "free")===tier);
 
-  b.classList.toggle("selected",selected);
-  b.classList.toggle("secondary",!selected);
+  button.classList.toggle("selected",selected);
+  button.classList.toggle("secondary",!selected);
  });
 
  loadMissions();
 }
 
-document.querySelectorAll("[data-category]").forEach(b=>{
- b.addEventListener("click",()=>setFilter(b.dataset.category,b.dataset.tier||"free"));
+document.querySelectorAll("[data-category]").forEach(button=>{
+ button.addEventListener("click",()=>{
+  setFilter(button.dataset.category,button.dataset.tier || "free");
+ });
 });
 
 function startCountdown(timestamp){
- if(!timestamp)return;
+ if(!timestamp) return;
 
- refreshAt=Number(timestamp)*1000;
+ refreshAt = Number(timestamp)*1000;
 
- if(countdownTimer)clearInterval(countdownTimer);
+ if(countdownTimer) clearInterval(countdownTimer);
 
- const tick=()=>{
-  const left=Math.max(0,refreshAt-Date.now());
+ const tick = ()=>{
+  const left = Math.max(0,refreshAt-Date.now());
 
-  const h=String(Math.floor(left/3600000)).padStart(2,"0");
-  const m=String(Math.floor(left%3600000/60000)).padStart(2,"0");
-  const s=String(Math.floor(left%60000/1000)).padStart(2,"0");
+  const hours = String(Math.floor(left/3600000)).padStart(2,"0");
+  const minutes = String(Math.floor(left%3600000/60000)).padStart(2,"0");
+  const seconds = String(Math.floor(left%60000/1000)).padStart(2,"0");
 
-  $("countdown").textContent=
-   left ? `Renouvellement ${h}:${m}:${s}` : "Renouvellement…";
+  $("countdown").textContent =
+   left ? `Renouvellement ${hours}:${minutes}:${seconds}` : "Renouvellement…";
 
   if(left===0){
    clearInterval(countdownTimer);
@@ -264,120 +292,135 @@ function startCountdown(timestamp){
  };
 
  tick();
- countdownTimer=setInterval(tick,1000);
+ countdownTimer = setInterval(tick,1000);
 }
- async function loadMe(){
- const d=await api("/api/me");
 
- $("points").textContent=Number(d.points).toLocaleString("fr-FR");
- $("euros").textContent=money(d.euros);
- $("walletEuros").textContent=money(d.euros);
+async function loadMe(){
+ const data = await api("/api/me");
 
- $("country").value=d.user.country;
- $("language").value=d.user.language;
+ currentPoints = Number(data.points || 0);
 
- $("countryLabel").textContent=({
+ $("points").textContent = currentPoints.toLocaleString("fr-FR");
+ $("euros").textContent = money(currentPoints*EUROS_PER_POINT);
+ $("walletEuros").textContent = money(currentPoints*EUROS_PER_POINT);
+ $("walletPoints").textContent = currentPoints.toLocaleString("fr-FR");
+
+ $("country").value = data.user.country;
+ $("language").value = data.user.language;
+
+ $("countryLabel").textContent = ({
   FR:"🇫🇷 France",
   BE:"🇧🇪 Belgique",
   ES:"🇪🇸 Espagne",
   DE:"🇩🇪 Allemagne"
- })[d.user.country]||d.user.country;
+ })[data.user.country] || data.user.country;
 
- $("memberTag").textContent=(d.user.membership||"free").toUpperCase();
+ $("memberTag").textContent = (data.user.membership || "free").toUpperCase();
 
- $("greeting").textContent=
-  "Bienvenue "+(d.user.first_name||"sur CashRadar");
+ $("greeting").textContent =
+  "Bienvenue "+(data.user.first_name || "sur CashRadar");
 
- $("vipStatus").textContent=
-  d.user.membership==="vip"
+ $("vipStatus").textContent =
+  data.user.membership==="vip"
    ? "Ton accès VIP est actif."
    : "Ton compte est en formule gratuite. L'accès aux missions VIP est réservé aux membres VIP.";
 }
 
 function missionStatus(m){
- if(m.completed||m.status==="completed"||m.claimed)return "completed";
- if(m.started||m.status==="started"||m.status==="pending")return "started";
+ if(m.completed || m.status==="completed" || m.claimed) return "completed";
+ if(m.started || m.status==="started" || m.status==="pending") return "started";
  return "todo";
 }
 
 function makeMissionCard(m){
- const card=document.createElement("article");
- card.className="card mission-card";
+ const card = document.createElement("article");
+ card.className = "card mission-card";
 
- const top=document.createElement("div");
- top.className="mission-top";
+ const top = document.createElement("div");
+ top.className = "mission-top";
 
- const left=document.createElement("div");
- left.style.display="flex";
- left.style.gap="10px";
+ const left = document.createElement("div");
+ left.style.display = "flex";
+ left.style.gap = "10px";
 
- const ico=document.createElement("div");
- ico.className="mission-icon";
- ico.textContent=({
+ const icon = document.createElement("div");
+ icon.className = "mission-icon";
+ icon.textContent = ({
   YouTube:"▶️",
   Telegram:"✈️",
   Snapchat:"👻",
   Instagram:"📸",
   TikTok:"🎵"
- })[m.platform]||"🔗";
+ })[m.platform] || "🔗";
 
- const info=document.createElement("div");
+ const info = document.createElement("div");
 
- const title=document.createElement("div");
- title.className="mission-title";
- title.textContent=m.title;
+ const title = document.createElement("div");
+ title.className = "mission-title";
+ title.textContent = m.title || "Mission";
 
- const desc=document.createElement("p");
- desc.className="mission-desc";
- desc.textContent=m.description||"Suis les consignes de cette mission.";
+ const description = document.createElement("p");
+ description.className = "mission-desc";
+ description.textContent = m.description || "Suis les consignes de cette mission.";
 
- info.append(title,desc);
- left.append(ico,info);
+ info.append(title,description);
+ left.append(icon,info);
  top.append(left);
 
- const status=missionStatus(m);
- const pill=document.createElement("span");
- pill.className="pill "+(status==="completed"?"done":status==="started"?"pending":"");
- pill.textContent=
-  status==="completed"?"Terminée":
-  status==="started"?"En attente":"À faire";
+ const status = missionStatus(m);
+ const pill = document.createElement("span");
+ pill.className = "pill "+(status==="completed" ? "done" : status==="started" ? "pending" : "");
+ pill.textContent =
+  status==="completed" ? "Terminée" :
+  status==="started" ? "En attente" : "À faire";
 
  top.append(pill);
 
- const row=document.createElement("div");
- row.className="row";
+ const row = document.createElement("div");
+ row.className = "row";
 
- const reward=document.createElement("span");
- reward.className="points";
- reward.textContent="+"+Number(m.points||1)+" point";
+ const reward = document.createElement("span");
+ reward.className = "points";
+ reward.textContent = "+"+Number(m.points || 1)+" point(s)";
 
- const platform=document.createElement("span");
- platform.className="pill"+(m.tier==="vip"?" vip":"");
- platform.textContent=m.platform||"Partenaire";
+ const platform = document.createElement("span");
+ platform.className = "pill"+(m.tier==="vip" ? " vip" : "");
+ platform.textContent = m.platform || "Partenaire";
 
  row.append(reward,platform);
  card.append(top,row);
 
- const action=document.createElement("button");
- action.className="btn";
+ if(m.instructions){
+  const instructions = document.createElement("div");
+  instructions.className = "mission-instructions";
+  const heading = document.createElement("strong");
+  heading.textContent = "Consignes à suivre";
+  const content = document.createElement("div");
+  content.textContent = m.instructions;
+  instructions.append(heading,content);
+  card.append(instructions);
+ }
+
+ const action = document.createElement("button");
+ action.className = "btn";
 
  if(status==="completed"){
-  action.textContent="Mission terminée";
-  action.disabled=true;
+  action.textContent = "Mission terminée";
+  action.disabled = true;
  }else if(status==="started"){
-  action.textContent="J'ai effectué la mission";
-  action.onclick=()=>completeMission(m,action);
+  action.textContent = "J'ai effectué la mission";
+  action.onclick = ()=>completeMission(m,action);
  }else{
-  action.textContent="Ouvrir la mission";
-  action.onclick=()=>startMission(m,action);
+  action.textContent = "Ouvrir la mission";
+  action.onclick = ()=>startMission(m,action);
  }
 
  card.append(action);
 
- if(m.category==="discovery"||activeCategory==="discovery"){
-  const note=document.createElement("p");
-  note.className="small";
-  note.textContent="Récompense unique : cette découverte ne rapporte son point qu'une seule fois.";
+ if(m.category==="discovery" || activeCategory==="discovery"){
+  const note = document.createElement("p");
+  note.className = "small";
+  note.textContent = "Récompense unique : cette découverte ne rapporte ses points qu'une seule fois.";
   card.append(note);
  }
 
@@ -385,189 +428,248 @@ function makeMissionCard(m){
 }
 
 async function startMission(m,button){
- let popup=null;
+ let popup = null;
 
  try{
-  popup=window.open("about:blank","_blank");
-  button.disabled=true;
-  button.textContent="Préparation…";
+  // Ouverture immédiate pour éviter le blocage des fenêtres par le navigateur.
+  popup = window.open("about:blank","_blank");
 
-  const result=await api("/api/visits/start",{
+  button.disabled = true;
+  button.textContent = "Préparation…";
+
+  const result = await api("/api/visits/start",{
    method:"POST",
-   body:JSON.stringify({mission_id:m.id})
+   body:JSON.stringify({
+    visit_mission_id:m.id,
+    mission_id:m.id
+   })
   });
 
-  if(popup&&result.partner_url){
-   popup.location.href=result.partner_url;
-  }else if(result.partner_url){
-   window.location.href=result.partner_url;
-   return;
+  const destination = result.partner_url || result.url;
+
+  if(destination){
+   if(popup){
+    popup.location.href = destination;
+   }else{
+    window.location.href = destination;
+    return;
+   }
+  }else if(popup){
+   popup.close();
   }
 
-  button.textContent="J'ai effectué la mission";
-  button.disabled=false;
-  button.onclick=()=>completeMission(m,button);
+  button.textContent = "J'ai effectué la mission";
+  button.disabled = false;
+  button.onclick = ()=>completeMission(m,button);
 
   await loadMissions();
 
- }catch(e){
-  if(popup)popup.close();
+ }catch(error){
+  if(popup) popup.close();
 
-  button.disabled=false;
-  button.textContent="Ouvrir la mission";
+  button.disabled = false;
+  button.textContent = "Ouvrir la mission";
 
-  notify(
-   e.message==="daily_mission_limit_reached"
-    ?"Tu as atteint ta limite de missions pour cette période.":
-   e.message==="discovery_already_completed"
-    ?"Cette découverte a déjà été récompensée.":
-   e.message==="visit_already_claimed_today"
-    ?"Cette mission a déjà été prise en compte.":
-   e.message
-  );
+  const messages = {
+   daily_mission_limit_reached:"Tu as atteint ta limite de missions pour cette période.",
+   discovery_already_completed:"Cette découverte a déjà été récompensée.",
+   visit_already_claimed_today:"Cette mission a déjà été prise en compte.",
+   country_not_eligible:"Cette mission n'est pas disponible dans ton pays.",
+   vip_required:"Cette mission est réservée aux membres VIP."
+  };
+
+  notify(messages[error.message] || error.message);
  }
 }
 
 async function completeMission(m,button){
  try{
-  button.disabled=true;
-  button.textContent="Confirmation…";
+  button.disabled = true;
+  button.textContent = "Confirmation…";
 
-  const result=await api("/api/visits/complete",{
+  const result = await api("/api/visits/complete",{
    method:"POST",
-   body:JSON.stringify({mission_id:m.id})
+   body:JSON.stringify({
+    visit_mission_id:m.id,
+    mission_id:m.id
+   })
   });
 
   notify(
    result.credited_points
-    ? `+${result.credited_points} point ajouté !`
+    ? `+${result.credited_points} point(s) ajouté(s) !`
     : "Mission confirmée."
   );
 
   await loadMe();
   await loadMissions();
 
- }catch(e){
-  button.disabled=false;
-  button.textContent="J'ai effectué la mission";
+ }catch(error){
+  button.disabled = false;
+  button.textContent = "J'ai effectué la mission";
 
-  notify(
-   e.message==="return_too_fast"
-    ?"Attends quelques secondes après l'ouverture du lien puis réessaie."
-    :e.message
-  );
+  const messages = {
+   wait_five_seconds_before_returning:"Attends encore quelques secondes après l'ouverture du lien, puis réessaie.",
+   visit_already_completed:"Cette mission a déjà été validée.",
+   visit_not_started:"Tu dois d'abord ouvrir cette mission."
+  };
+
+  notify(messages[error.message] || error.message);
  }
 }
 
 async function loadMissions(){
- const box=$("missions");
- box.innerHTML='<div class="empty">Chargement des missions…</div>';
- $("quota").textContent="";
+ const box = $("missions");
+ box.innerHTML = '<div class="empty">Chargement des missions…</div>';
+ $("quota").textContent = "";
 
- const params=new URLSearchParams({category:activeCategory});
+ const params = new URLSearchParams({category:activeCategory});
 
  if(activeCategory==="visit"){
   params.set("tier",activeTier);
  }
 
  try{
-  const d=await api("/api/visits?"+params.toString());
+  const data = await api("/api/visits?"+params.toString());
 
-  box.innerHTML="";
+  box.innerHTML = "";
 
-  if(d.next_refresh_at){
-   startCountdown(d.next_refresh_at);
+  if(data.next_refresh_at){
+   startCountdown(data.next_refresh_at);
   }
 
   if(activeCategory==="discovery"){
-   $("missionIntro").textContent=
-    "Les 5 découvertes Meroko — une récompense par vidéo, une seule fois.";
-
-   $("quota").textContent=
-    "Ces cinq missions restent dans le même ordre et ne sont récompensées qu'une fois.";
-
+   $("missionIntro").textContent = "Tes missions de découverte.";
+   $("quota").textContent = "Chaque découverte ne peut être récompensée qu'une seule fois.";
   }else if(activeTier==="vip"){
-   $("missionIntro").textContent="Tes missions réservées aux membres VIP.";
-
-   $("quota").textContent=
-    `${d.used_today||0}/${d.daily_limit||41} récompenses utilisées — ${d.remaining??0} restantes.`;
-
+   $("missionIntro").textContent = "Tes missions réservées aux membres VIP.";
+   $("quota").textContent =
+    `${data.used_today || 0}/${data.daily_limit || 41} missions utilisées — ${data.remaining ?? 0} restantes.`;
   }else{
-   $("missionIntro").textContent="Tes missions gratuites du jour.";
-
-   $("quota").textContent=
-    `${d.used_today||0}/${d.daily_limit||15} récompenses utilisées — ${d.remaining??0} restantes.`;
+   $("missionIntro").textContent = "Tes missions gratuites du jour.";
+   $("quota").textContent =
+    `${data.used_today || 0}/${data.daily_limit || 15} missions utilisées — ${data.remaining ?? 0} restantes.`;
   }
 
-  const rows=d.missions||[];
+  const rows = data.missions || [];
 
   if(!rows.length){
-   const e=document.createElement("div");
-   e.className="empty";
-
-   e.textContent=
+   const empty = document.createElement("div");
+   empty.className = "empty";
+   empty.textContent =
     activeCategory==="discovery"
-     ?"Les découvertes apparaîtront ici."
-     :"Aucune mission disponible dans cette catégorie pour le moment.";
-
-   box.append(e);
+     ? "Aucune découverte disponible pour le moment."
+     : "Aucune mission disponible dans cette catégorie pour le moment.";
+   box.append(empty);
    return;
   }
 
   rows.forEach(m=>box.append(makeMissionCard(m)));
 
- }catch(e){
-  box.innerHTML="";
-
-  const err=document.createElement("div");
-  err.className="empty";
-  err.textContent="Impossible de charger les missions : "+e.message;
-
-  box.append(err);
+ }catch(error){
+  box.innerHTML = "";
+  const message = document.createElement("div");
+  message.className = "empty";
+  message.textContent = "Impossible de charger les missions : "+error.message;
+  box.append(message);
  }
+}
+
+function withdrawalStatusLabel(status){
+ return ({
+  pending:"En attente",
+  approved:"Approuvée",
+  rejected:"Refusée",
+  paid:"Payée"
+ })[status] || status;
 }
 
 async function loadWithdrawals(){
+ const box = $("withdrawals");
+ box.innerHTML = '<div class="empty">Chargement de l’historique…</div>';
+
  try{
-  const rows=await api("/api/withdrawals");
-  const box=$("withdrawals");
-  box.innerHTML="";
+  const data = await api("/api/withdrawals");
+
+  // Le Worker renvoie un objet { withdrawals, balance, minimum_points }.
+  const rows = Array.isArray(data) ? data : (data.withdrawals || []);
+
+  if(typeof data.balance==="number"){
+   currentPoints = data.balance;
+   $("walletPoints").textContent = currentPoints.toLocaleString("fr-FR");
+   $("walletEuros").textContent = money(currentPoints*EUROS_PER_POINT);
+  }
+
+  box.innerHTML = "";
 
   if(!rows.length){
-   const e=document.createElement("div");
-   e.className="empty";
-   e.textContent="Aucune demande pour le moment.";
-   box.append(e);
+   const empty = document.createElement("div");
+   empty.className = "empty";
+   empty.textContent = "Aucune demande de retrait pour le moment.";
+   box.append(empty);
    return;
   }
 
-  rows.forEach(x=>{
-   const c=document.createElement("div");
-   c.className="card";
-   c.textContent=`${x.points} points — ${x.status}`;
-   box.append(c);
+  rows.forEach(item=>{
+   const card = document.createElement("div");
+   card.className = "card";
+
+   const top = document.createElement("div");
+   top.className = "row";
+
+   const title = document.createElement("strong");
+   title.textContent = `Demande #${item.id}`;
+
+   const status = document.createElement("span");
+   status.className = "pill "+(
+    item.status==="paid" ? "done" :
+    item.status==="rejected" ? "" : "pending"
+   );
+   status.textContent = withdrawalStatusLabel(item.status);
+
+   top.append(title,status);
+
+   const details = document.createElement("p");
+   details.className = "small";
+   details.textContent =
+    `${Number(item.points).toLocaleString("fr-FR")} points — ${money(Number(item.points)*EUROS_PER_POINT)} €`;
+
+   const method = document.createElement("p");
+   method.className = "small";
+   method.textContent = "Moyen : "+(item.payout_method || "Non précisé");
+
+   const date = document.createElement("p");
+   date.className = "small";
+   date.textContent = item.created_at ? "Date : "+item.created_at : "";
+
+   card.append(top,details,method,date);
+   box.append(card);
   });
 
- }catch(e){
-  $("withdrawals").textContent=e.message;
+ }catch(error){
+  box.innerHTML = "";
+  const message = document.createElement("div");
+  message.className = "empty";
+  message.textContent = "Impossible de charger l'historique : "+error.message;
+  box.append(message);
  }
 }
 
-$("refresh").onclick=async()=>{
+$("refresh").onclick = async()=>{
  try{
   await loadMe();
   await loadMissions();
- }catch(e){
-  notify(e.message);
+ }catch(error){
+  notify(error.message);
  }
 };
 
-$("goVipMissions").onclick=()=>{
+$("goVipMissions").onclick = ()=>{
  tab("missions");
  setFilter("visit","vip");
 };
 
-$("saveProfile").onclick=async()=>{
+$("saveProfile").onclick = async()=>{
  try{
   await api("/api/profile",{
    method:"POST",
@@ -577,42 +679,79 @@ $("saveProfile").onclick=async()=>{
    })
   });
 
-  $("profileMsg").textContent="Profil mis à jour.";
+  $("profileMsg").textContent = "Profil mis à jour.";
 
   await loadMe();
   await loadMissions();
 
- }catch(e){
-  notify(e.message);
+ }catch(error){
+  notify(error.message);
  }
 };
 
-$("withdrawBtn").onclick=async()=>{
+$("withdrawBtn").onclick = async()=>{
+ const button = $("withdrawBtn");
+
  try{
-  const r=await api("/api/withdrawals",{
+  const points = Number($("withdrawPoints").value);
+  const details = $("payoutDetails").value.trim();
+
+  if(!Number.isInteger(points) || points<MIN_WITHDRAWAL_POINTS){
+   notify("Le retrait minimum est de 800 points.");
+   return;
+  }
+
+  if(points>currentPoints){
+   notify("Tu ne disposes pas d'assez de points.");
+   return;
+  }
+
+  if(!details){
+   notify("Ajoute une référence de demande.");
+   return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Envoi en cours…";
+
+  const result = await api("/api/withdrawals",{
    method:"POST",
    body:JSON.stringify({
-    points:Number($("withdrawPoints").value),
+    points,
     payout_method:$("payoutMethod").value,
-    demo_reference:$("payoutDetails").value
+    payout_details:details
    })
   });
 
   notify(
-   "Demande enregistrée : #"+r.withdrawal_id+
-   ". Aucun paiement n'est effectué automatiquement."
+   "Demande enregistrée : #"+result.withdrawal_id+
+   ". Aucun paiement automatique n'est effectué."
   );
 
+  $("withdrawPoints").value = "";
+  $("payoutDetails").value = "";
+
+  await loadMe();
   await loadWithdrawals();
 
- }catch(e){
-  notify(e.message);
+ }catch(error){
+  const messages = {
+   invalid_withdrawal:"Vérifie le montant et les informations de retrait. Le minimum est de 800 points.",
+   insufficient_points:"Ton solde est insuffisant pour ce retrait.",
+   withdrawal_already_pending:"Tu as déjà une demande de retrait en attente."
+  };
+
+  notify(messages[error.message] || error.message);
+
+ }finally{
+  button.disabled = false;
+  button.textContent = "Envoyer la demande";
  }
 };
 
 (async()=>{
  if(!initData){
-  $("missions").innerHTML=
+  $("missions").innerHTML =
    '<div class="empty">Cette mini-application doit être ouverte depuis le bot Telegram.</div>';
   return;
  }
@@ -620,10 +759,9 @@ $("withdrawBtn").onclick=async()=>{
  try{
   await loadMe();
   await loadMissions();
-
- }catch(e){
-  $("missions").innerHTML=
-   '<div class="empty">Connexion impossible : '+e.message+'</div>';
+ }catch(error){
+  $("missions").innerHTML =
+   '<div class="empty">Connexion impossible : '+error.message+'</div>';
  }
 })();
 </script>
