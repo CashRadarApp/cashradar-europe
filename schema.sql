@@ -1,5 +1,5 @@
 -- =========================================================
--- CASHRADAR EUROPE : TABLES DES QUIZ VIP ET DU PARRAINAGE
+-- CASHRADAR EUROPE : QUIZ VIP ET PARRAINAGE
 -- =========================================================
 
 CREATE TABLE IF NOT EXISTS vip_quizzes (
@@ -36,8 +36,6 @@ ON vip_quiz_claims(telegram_id, completed_at);
 
 -- =========================================================
 -- PARRAINAGE
--- 10 points pour le parrain et 10 points pour le filleul
--- après la première mission du filleul.
 -- =========================================================
 
 CREATE TABLE IF NOT EXISTS referral_codes (
@@ -66,5 +64,46 @@ CREATE INDEX IF NOT EXISTS idx_referrals_rewarded
 ON referrals(rewarded_at);
 
 -- =========================================================
--- FIN DES TABLES
+-- CRÉDITS EN EUROS DU PARRAINAGE
+-- Les montants sont enregistrés en centimes.
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS referral_euro_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  telegram_id TEXT NOT NULL,
+  event_id TEXT NOT NULL UNIQUE,
+  amount_cents INTEGER NOT NULL,
+  description TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(telegram_id) REFERENCES users(telegram_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_referral_euro_ledger_user
+ON referral_euro_ledger(telegram_id, created_at);
+
+-- =========================================================
+-- DEMANDES DE RETRAIT DES EUROS DE PARRAINAGE
+-- Aucun minimum de 800 points pour ces crédits.
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS referral_withdrawals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  telegram_id TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+  payout_method TEXT NOT NULL,
+  payout_details TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK(status IN ('pending','approved','rejected','paid')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(telegram_id) REFERENCES users(telegram_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_referral_withdrawals_user
+ON referral_withdrawals(telegram_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_referral_withdrawals_status
+ON referral_withdrawals(status);
+
+-- =========================================================
+-- FIN
 -- =========================================================
