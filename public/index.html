@@ -1,5 +1,4 @@
-
-<!doctype html>
+ <!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -32,7 +31,6 @@ main{max-width:620px;margin:auto;padding:14px 14px calc(100px + env(safe-area-in
 .points{color:#69dfa0;font-weight:800}
 .field,select{width:100%;background:#0d1b14;border:1px solid var(--line);border-radius:10px;padding:11px;color:#fff;margin-top:6px}
 .hidden{display:none!important}
-.notice{background:#20372a;color:#c6ead4;padding:12px;border:1px solid #315941;border-radius:13px;font-size:12px;line-height:1.5;margin:12px 0}
 .list{display:grid;gap:10px}
 h2{font-size:18px;margin:16px 0 10px}
 h3{font-size:15px;margin:0 0 6px}
@@ -69,10 +67,6 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
  </div>
 </section>
 
-<div class="notice">
- Les actions sur YouTube, Snapchat ou Telegram ne sont pas vérifiées automatiquement. La validation des missions de visite repose sur une déclaration du membre. Les missions partenaires nécessitent une confirmation externe.
-</div>
-
 <section id="missionsView">
  <div class="row">
   <h2>🎯 Mes missions</h2>
@@ -82,7 +76,7 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
  <div class="filters">
   <button class="btn selected" data-category="visit" data-tier="free">Quotidiennes</button>
   <button class="btn secondary" data-category="discovery">Découvertes</button>
-  <button class="btn secondary" data-category="visit" data-tier="vip">VIP</button>
+  <button class="btn secondary hidden" id="vipFilter" data-category="visit" data-tier="vip">VIP</button>
  </div>
 
  <div class="row small" style="margin:2px 0 10px">
@@ -135,10 +129,10 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
  <div class="card">
   <span class="pill vip">PREMIUM</span>
   <h3 style="margin-top:10px">Missions réservées aux membres VIP</h3>
-  <p class="muted">L'accès VIP permet de consulter jusqu'à 41 missions quotidiennes.</p>
+  <p class="muted">L'espace VIP est réservé aux membres ayant un accès VIP actif.</p>
   <p id="vipStatus" class="small">Le statut VIP est géré par un administrateur.</p>
-  <button class="btn" id="goVipMissions">Afficher les missions VIP</button>
-  <p class="small">L'achat d'un abonnement VIP n'est pas encore activé.</p>
+  <button class="btn hidden" id="goVipMissions">Afficher les missions VIP</button>
+  <p id="vipFreeMessage" class="small">🔒 Passe en formule VIP pour débloquer les missions et les quiz exclusifs.</p>
  </div>
 </section>
 
@@ -196,6 +190,7 @@ let activeTier = "free";
 let refreshAt = null;
 let countdownTimer = null;
 let currentPoints = 0;
+let currentMembership = "free";
 
 function money(n){
  return Number(n || 0).toFixed(2).replace(".",",");
@@ -247,6 +242,10 @@ document.querySelectorAll(".tabs [data-tab]").forEach(button=>{
 });
 
 function setFilter(category,tier="free"){
+ if(category==="visit" && tier==="vip" && currentMembership!=="vip"){
+  tab("vip");
+  return;
+ }
  activeCategory = category;
  activeTier = tier;
 
@@ -315,15 +314,19 @@ async function loadMe(){
   DE:"🇩🇪 Allemagne"
  })[data.user.country] || data.user.country;
 
- $("memberTag").textContent = (data.user.membership || "free").toUpperCase();
+ currentMembership = data.user.membership || "free";
+ $("memberTag").textContent = currentMembership.toUpperCase();
+ $("vipFilter").classList.toggle("hidden", currentMembership !== "vip");
 
  $("greeting").textContent =
   "Bienvenue "+(data.user.first_name || "sur CashRadar");
 
  $("vipStatus").textContent =
-  data.user.membership==="vip"
+  currentMembership==="vip"
    ? "Ton accès VIP est actif."
-   : "Ton compte est en formule gratuite. L'accès aux missions VIP est réservé aux membres VIP.";
+   : "Ton compte est en formule gratuite. Les contenus VIP restent verrouillés.";
+ $("goVipMissions").classList.toggle("hidden", currentMembership!=="vip");
+ $("vipFreeMessage").classList.toggle("hidden", currentMembership==="vip");
 }
 
 function missionStatus(m){
@@ -431,7 +434,6 @@ async function startMission(m,button){
  let popup = null;
 
  try{
-  // Ouverture immédiate pour éviter le blocage des fenêtres par le navigateur.
   popup = window.open("about:blank","_blank");
 
   button.disabled = true;
@@ -523,6 +525,12 @@ async function loadMissions(){
  box.innerHTML = '<div class="empty">Chargement des missions…</div>';
  $("quota").textContent = "";
 
+ if(activeCategory==="visit" && activeTier==="vip" && currentMembership!=="vip"){
+  box.innerHTML = '<div class="empty">🔒 Les missions et quiz VIP sont réservés aux membres VIP. Passe en formule VIP pour y accéder.</div>';
+  $("missionIntro").textContent = "Espace réservé aux membres VIP.";
+  return;
+ }
+
  const params = new URLSearchParams({category:activeCategory});
 
  if(activeCategory==="visit"){
@@ -591,7 +599,6 @@ async function loadWithdrawals(){
  try{
   const data = await api("/api/withdrawals");
 
-  // Le Worker renvoie un objet { withdrawals, balance, minimum_points }.
   const rows = Array.isArray(data) ? data : (data.withdrawals || []);
 
   if(typeof data.balance==="number"){
@@ -665,6 +672,10 @@ $("refresh").onclick = async()=>{
 };
 
 $("goVipMissions").onclick = ()=>{
+ if(currentMembership!=="vip"){
+  tab("vip");
+  return;
+ }
  tab("missions");
  setFilter("visit","vip");
 };
