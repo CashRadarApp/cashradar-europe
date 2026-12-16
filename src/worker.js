@@ -924,10 +924,10 @@ async function handle(request, env) {
   }
 
   if (path === "/api/missions/start" && method === "POST") {
-    let body;
+        let body;
     try {
       body = await request.json();
-    }} catch {
+    } catch {
       return json({ error: "invalid_json" }, 400);
     }
 
