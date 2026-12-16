@@ -1,886 +1,1322 @@
-<!doctype html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#10251d">
-<title>CashRadar Europe</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<style>
-:root{color-scheme:dark;--bg:#0b1511;--panel:#14251d;--panel2:#1d3428;--green:#32c477;--muted:#a9bcb0;--line:#294236}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:#f4faf6;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
-main{max-width:620px;margin:auto;padding:14px 14px calc(100px + env(safe-area-inset-bottom))}
-.hero{background:linear-gradient(135deg,#173b2a,#10251d);border:1px solid #2a503b;border-radius:22px;padding:18px;margin:6px 0 14px}
-.brand{font-size:21px;font-weight:850}
-.muted{color:var(--muted);font-size:13px;line-height:1.45}
-.balance{font-size:32px;font-weight:850;margin:7px 0 0}
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:14px}
-.stat,.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
-.tabs{position:fixed;bottom:0;left:0;right:0;background:#101e17;border-top:1px solid var(--line);display:flex;justify-content:center;gap:4px;padding:7px 5px calc(7px + env(safe-area-inset-bottom));z-index:5}
-.tabs button{flex:1;max-width:140px;background:transparent;color:var(--muted);border:0;padding:8px 2px;border-radius:12px;font-size:12px}
-.tabs button.active{background:var(--panel2);color:#fff}
-.btn{background:var(--green);color:#062012;border:0;border-radius:12px;padding:12px 14px;font-weight:750;width:100%;margin-top:10px}
-.btn.secondary{background:var(--panel2);color:#eaf7ef;border:1px solid var(--line)}
-.btn:disabled{opacity:.5}
-.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.pill{font-size:11px;padding:5px 9px;border-radius:20px;background:#1e4732;color:#8ee4b1;white-space:nowrap}
-.pill.vip{background:#45371a;color:#f5d58a}
-.pill.done{background:#173d2b;color:#8ee4b1}
-.pill.pending{background:#443719;color:#f5d58a}
-.points{color:#69dfa0;font-weight:800}
-.field,select{width:100%;background:#0d1b14;border:1px solid var(--line);border-radius:10px;padding:11px;color:#fff;margin-top:6px}
-.hidden{display:none!important}
-.list{display:grid;gap:10px}
-h2{font-size:18px;margin:16px 0 10px}
-h3{font-size:15px;margin:0 0 6px}
-.small{font-size:12px;color:var(--muted);line-height:1.5}
-.empty{color:var(--muted);padding:18px;text-align:center;background:var(--panel);border:1px dashed var(--line);border-radius:14px}
-.filters{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0}
-.filters .btn{margin:0;padding:11px 6px;font-size:12px}
-.filters .selected{outline:1px solid var(--green);background:#24533a}
-.mission-card{display:grid;gap:10px}
-.mission-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
-.mission-icon{font-size:22px;flex:none}
-.mission-title{font-weight:750;line-height:1.3}
-.mission-desc{margin:5px 0 0;color:var(--muted);font-size:13px;line-height:1.5;white-space:pre-wrap}
-.mission-instructions{margin-top:8px;padding:10px;background:#0d1b14;border-radius:10px;font-size:13px;line-height:1.5}
-.countdown{font-variant-numeric:tabular-nums;color:#b8f1cd;font-weight:750}
-label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
-.quiz-option{display:flex;align-items:center;gap:9px;margin:0;padding:11px;background:#0d1b14;border-radius:10px}
-@media(min-width:560px){main{padding-left:18px;padding-right:18px}}
-</style>
-</head>
-<body>
-<main>
-
-<section class="hero">
- <div class="row">
-  <div class="brand">💸 CashRadar Europe</div>
-  <span class="pill" id="memberTag">FREE</span>
- </div>
- <div class="muted" id="greeting">Ton espace missions</div>
- <div class="balance"><span id="points">—</span> <span style="font-size:14px;font-weight:650">points</span></div>
- <div class="muted">Valeur indicative : <strong id="euros">—</strong> €</div>
- <div class="stats">
-  <div class="stat"><div class="muted">Pays</div><strong id="countryLabel">—</strong></div>
-  <div class="stat"><div class="muted">Valeur d'un point</div><strong>2,50 €</strong></div>
- </div>
-</section>
-
-<section id="missionsView">
- <div class="row">
-  <h2>🎯 Mes missions</h2>
-  <button class="btn secondary" style="width:auto;margin:0" id="refresh">Actualiser</button>
- </div>
- <div class="filters">
-  <button class="btn selected" data-category="visit" data-tier="free">Quotidiennes</button>
-  <button class="btn secondary" data-category="discovery">Découvertes</button>
-  <button class="btn secondary hidden" id="vipFilter" data-category="visit" data-tier="vip">VIP</button>
- </div>
- <div class="row small" style="margin:2px 0 10px">
-  <span id="missionIntro">Tes missions du jour</span>
-  <span id="countdown" class="countdown"></span>
- </div>
- <div id="quota" class="small"></div>
-
- <div id="vipMissionProgress" class="card hidden" style="margin:12px 0">
-  <div class="row">
-   <strong>▶️ Missions YouTube</strong>
-   <span class="pill vip" id="vipYoutubeCount">0/0</span>
-  </div>
-  <p class="small">Progression de tes missions YouTube VIP.</p>
- </div>
-
- <div id="missions" class="list">
-  <div class="empty">Chargement des missions…</div>
- </div>
-
- <div id="vipFilterQuizArea" class="hidden">
-  <div class="row" style="margin:18px 0 10px">
-   <h3>🧠 Quiz VIP</h3>
-   <span class="pill vip" id="vipFilterQuizCount">0/0</span>
-  </div>
-  <div id="vipFilterQuizzes" class="list"></div>
- </div>
-</section>
-
-<section id="walletView" class="hidden">
- <h2>👛 Mon portefeuille</h2>
- <div class="card">
-  <div class="muted">Solde disponible</div>
-  <div class="balance"><span id="walletEuros">0,00</span> €</div>
-  <div class="small"><span id="walletPoints">0</span> points disponibles</div>
-  <p class="small">Valeur indicative : 1 point = 2,50 €. Les paiements réels ne sont pas encore connectés.</p>
- </div>
- <h2>Demander un retrait</h2>
- <div class="card">
-  <p class="small">Minimum : <strong>800 points, soit 2 000 €</strong>.</p>
-  <label>Nombre de points
-   <input id="withdrawPoints" class="field" type="number" min="800" step="1" placeholder="800">
-  </label>
-  <label>Moyen souhaité
-   <select id="payoutMethod" class="field">
-    <option value="paypal_demo">PayPal</option>
-    <option value="bank_demo">Virement bancaire</option>
-   </select>
-  </label>
-  <label>Référence de demande
-   <input id="payoutDetails" class="field" placeholder="Référence de suivi">
-  </label>
-  <button class="btn" id="withdrawBtn">Envoyer la demande</button>
-  <p class="small">Cette demande sera enregistrée pour suivi. Aucun paiement ne sera exécuté automatiquement. Ne saisis pas de coordonnées bancaires ici.</p>
- </div>
- <h2>Historique des demandes</h2>
- <div id="withdrawals" class="list">
-  <div class="empty">Chargement de l'historique…</div>
- </div>
-</section>
-
-<section id="vipView" class="hidden">
- <h2>👑 Espace VIP</h2>
- <div class="card">
-  <span class="pill vip">PREMIUM</span>
-  <h3 style="margin-top:10px">Missions réservées aux membres VIP</h3>
-  <p class="muted">Retrouve ici tes missions YouTube et tes quiz exclusifs.</p>
-  <p id="vipStatus" class="small">Le statut VIP est géré par un administrateur.</p>
-  <button class="btn hidden" id="goVipMissions">Afficher les missions VIP</button>
-  <p id="vipFreeMessage" class="small">🔒 Passe en formule VIP pour débloquer les missions et les quiz exclusifs.</p>
-  <button class="btn hidden" id="joinVipButton">Rejoindre le VIP</button>
- </div>
-
- <div id="vipMemberContent" class="hidden">
-  <div class="card" style="margin-top:14px">
-   <div class="row">
-    <h3>▶️ Missions YouTube</h3>
-    <span class="pill vip" id="vipTabYoutubeCount">0/0</span>
-   </div>
-   <p class="small">Tes missions YouTube réservées aux membres VIP.</p>
-   <div id="vipTabYoutubeMissions" class="list"></div>
-  </div>
-
-  <div style="margin-top:18px">
-   <div class="row" style="margin-bottom:10px">
-    <h3>🧠 Quiz VIP</h3>
-    <span class="pill vip" id="vipTabQuizCount">0/0</span>
-   </div>
-   <div class="small" id="quizQuota"></div>
-   <div id="vipQuizzes" class="list">
-    <div class="empty">Chargement des quiz…</div>
-   </div>
-  </div>
- </div>
-</section>
-
-<section id="profileView" class="hidden">
- <h2>👤 Mon profil</h2>
- <div class="card">
-  <label>Pays
-   <select id="country" class="field">
-    <option value="FR">🇫🇷 France</option>
-    <option value="BE">🇧🇪 Belgique</option>
-    <option value="ES">🇪🇸 Espagne</option>
-    <option value="DE">🇩🇪 Allemagne</option>
-   </select>
-  </label>
-  <label>Langue
-   <select id="language" class="field">
-    <option value="fr">Français</option>
-    <option value="en">English</option>
-    <option value="es">Español</option>
-    <option value="de">Deutsch</option>
-   </select>
-  </label>
-  <button class="btn" id="saveProfile">Enregistrer</button>
-  <p class="small" id="profileMsg"></p>
- </div>
-</section>
-
-</main>
-
-<nav class="tabs">
- <button class="active" data-tab="missions">🎯<br>Missions</button>
- <button data-tab="wallet">👛<br>Portefeuille</button>
- <button data-tab="vip">👑<br>VIP</button>
- <button data-tab="profile">👤<br>Profil</button>
-</nav>
-
-<script>
+const EUROS_PER_POINT = 2;
+const FREE_DAILY_LIMIT = 15;
+const VIP_DAILY_LIMIT = 41;
 const MIN_WITHDRAWAL_POINTS = 800;
-const EUROS_PER_POINT = 2.50;
 
-const tg = window.Telegram?.WebApp;
-tg?.ready();
-tg?.expand();
+const COUNTRIES = new Set(["FR", "BE", "ES", "DE"]);
+const LANGUAGES = new Set(["fr", "en", "es", "de"]);
+const PLATFORMS = new Set([
+  "YouTube",
+  "TikTok",
+  "Instagram",
+  "Snapchat",
+  "Telegram",
+  "Partenaire"
+]);
 
-const initData = tg?.initData || "";
-const headers = {
- "content-type":"application/json",
- "authorization":"tma "+initData
-};
-
-const $ = id => document.getElementById(id);
-
-let activeCategory = "visit";
-let activeTier = "free";
-let refreshAt = null;
-let countdownTimer = null;
-let currentPoints = 0;
-let currentMembership = "free";
-let quizLoading = false;
-let quizUsedToday = 0;
-
-function money(n){
- return Number(n || 0).toFixed(2).replace(".",",");
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store"
+    }
+  });
 }
 
-function notify(msg){
- if(tg?.showAlert) tg.showAlert(msg);
- else alert(msg);
+function cors(response) {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", "*");
+  headers.set("access-control-allow-methods", "GET,POST,OPTIONS");
+  headers.set(
+    "access-control-allow-headers",
+    "content-type,authorization,x-admin-secret,x-partner-signature"
+  );
+  return new Response(response.body, {
+    status: response.status,
+    headers
+  });
 }
 
-async function api(path,opts={}){
- const response = await fetch(path,{
-  ...opts,
-  headers:{...headers,...(opts.headers || {})}
- });
- let data;
- try{
-  data = await response.json();
- }catch{
-  throw new Error("Réponse invalide du serveur.");
- }
- if(!response.ok){
-  const error = new Error(data.error || "Erreur serveur");
-  error.data = data;
-  throw error;
- }
- return data;
+function hex(bytes) {
+  return [...new Uint8Array(bytes)]
+    .map(byte => byte.toString(16).padStart(2, "0"))
+    .join("");
 }
 
-function tab(name){
- ["missions","wallet","vip","profile"].forEach(x=>{
-  $(x+"View").classList.toggle("hidden",x!==name);
- });
- document.querySelectorAll("[data-tab]").forEach(button=>{
-  button.classList.toggle("active",button.dataset.tab===name);
- });
- if(name==="wallet") loadWithdrawals();
- if(name==="vip" && currentMembership==="vip"){
-  loadVipProgress();
-  loadVipTabMissions();
-  loadQuizzes("vipQuizzes");
- }
+async function hmacHex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(message)
+  );
+  return hex(signature);
 }
 
-document.querySelectorAll(".tabs [data-tab]").forEach(button=>{
- button.addEventListener("click",()=>tab(button.dataset.tab));
-});
+function safeEqual(a, b) {
+  if (
+    typeof a !== "string" ||
+    typeof b !== "string" ||
+    a.length !== b.length
+  ) return false;
 
-function setFilter(category,tier="free"){
- if(category==="visit" && tier==="vip" && currentMembership!=="vip"){
-  tab("vip");
-  return;
- }
- activeCategory = category;
- activeTier = tier;
- document.querySelectorAll("[data-category]").forEach(button=>{
-  const selected = button.dataset.category===category &&
-   (category==="discovery" || (button.dataset.tier || "free")===tier);
-  button.classList.toggle("selected",selected);
-  button.classList.toggle("secondary",!selected);
- });
- loadMissions();
-}
-
-document.querySelectorAll("[data-category]").forEach(button=>{
- button.addEventListener("click",()=>setFilter(button.dataset.category,button.dataset.tier || "free"));
-});
-
-function startCountdown(timestamp){
- if(!timestamp) return;
- refreshAt = Number(timestamp)*1000;
- if(countdownTimer) clearInterval(countdownTimer);
- const tick = ()=>{
-  const left = Math.max(0,refreshAt-Date.now());
-  const hours = String(Math.floor(left/3600000)).padStart(2,"0");
-  const minutes = String(Math.floor(left%3600000/60000)).padStart(2,"0");
-  const seconds = String(Math.floor(left%60000/1000)).padStart(2,"0");
-  $("countdown").textContent = left ? `Renouvellement ${hours}:${minutes}:${seconds}` : "Renouvellement…";
-  if(left===0){
-   clearInterval(countdownTimer);
-   loadMissions();
+  let result = 0;
+  for (let i = 0; i < a.length; i++) {
+    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
- };
- tick();
- countdownTimer = setInterval(tick,1000);
+  return result === 0;
 }
 
-async function loadMe(){
- const data = await api("/api/me");
- currentPoints = Number(data.points || 0);
- $("points").textContent = currentPoints.toLocaleString("fr-FR");
- $("euros").textContent = money(currentPoints*EUROS_PER_POINT);
- $("walletEuros").textContent = money(currentPoints*EUROS_PER_POINT);
- $("walletPoints").textContent = currentPoints.toLocaleString("fr-FR");
- $("country").value = data.user.country;
- $("language").value = data.user.language;
- $("countryLabel").textContent = ({
-  FR:"🇫🇷 France",
-  BE:"🇧🇪 Belgique",
-  ES:"🇪🇸 Espagne",
-  DE:"🇩🇪 Allemagne"
- })[data.user.country] || data.user.country;
+async function telegramUser(request, env) {
+  const authorization = request.headers.get("authorization") || "";
+  const initData = authorization.startsWith("tma ")
+    ? authorization.slice(4)
+    : "";
 
- currentMembership = data.user.membership || "free";
- $("memberTag").textContent = currentMembership.toUpperCase();
- $("vipFilter").classList.toggle("hidden",currentMembership!=="vip");
- $("greeting").textContent = "Bienvenue "+(data.user.first_name || "sur CashRadar");
- $("vipStatus").textContent = currentMembership==="vip"
-  ? "Ton accès VIP est actif."
-  : "Ton compte est en formule gratuite. Les contenus VIP restent verrouillés.";
- $("goVipMissions").classList.toggle("hidden",currentMembership!=="vip");
- $("vipFreeMessage").classList.toggle("hidden",currentMembership==="vip");
- $("joinVipButton").classList.toggle("hidden",currentMembership==="vip");
- $("vipMemberContent").classList.toggle("hidden",currentMembership!=="vip");
-
- if(currentMembership==="vip"){
-  await loadVipProgress();
- }else{
-  $("vipMissionProgress").classList.add("hidden");
- }
-}
-
-function missionStatus(m){
- if(m.completed || m.status==="completed" || m.claimed) return "completed";
- if(m.started || m.status==="started" || m.status==="pending") return "started";
- return "todo";
-}
-
-function makeMissionCard(m){
- const card = document.createElement("article");
- card.className = "card mission-card";
- const top = document.createElement("div");
- top.className = "mission-top";
- const left = document.createElement("div");
- left.style.display = "flex";
- left.style.gap = "10px";
- const icon = document.createElement("div");
- icon.className = "mission-icon";
- icon.textContent = ({YouTube:"▶️",Telegram:"✈️",Snapchat:"👻",Instagram:"📸",TikTok:"🎵"})[m.platform] || "🔗";
- const info = document.createElement("div");
- const title = document.createElement("div");
- title.className = "mission-title";
- title.textContent = m.title || "Mission";
- const description = document.createElement("p");
- description.className = "mission-desc";
- description.textContent = m.description || "Suis les consignes de cette mission.";
- info.append(title,description);
- left.append(icon,info);
- top.append(left);
-
- const status = missionStatus(m);
- const pill = document.createElement("span");
- pill.className = "pill "+(status==="completed" ? "done" : status==="started" ? "pending" : "");
- pill.textContent = status==="completed" ? "Terminée" : status==="started" ? "En attente" : "À faire";
- top.append(pill);
-
- const row = document.createElement("div");
- row.className = "row";
- const reward = document.createElement("span");
- reward.className = "points";
- reward.textContent = "+"+Number(m.points || 1)+" point(s)";
- const platform = document.createElement("span");
- platform.className = "pill"+(m.tier==="vip" ? " vip" : "");
- platform.textContent = m.platform || "Partenaire";
- row.append(reward,platform);
- card.append(top,row);
-
- if(m.instructions){
-  const instructions = document.createElement("div");
-  instructions.className = "mission-instructions";
-  const heading = document.createElement("strong");
-  heading.textContent = "Consignes à suivre";
-  const content = document.createElement("div");
-  content.textContent = m.instructions;
-  instructions.append(heading,content);
-  card.append(instructions);
- }
-
- const action = document.createElement("button");
- action.className = "btn";
- if(status==="completed"){
-  action.textContent = "Mission terminée";
-  action.disabled = true;
- }else if(status==="started"){
-  action.textContent = "J'ai effectué la mission";
-  action.onclick = ()=>{
-   action.textContent = "Obtenir ma récompense";
-   action.onclick = ()=>completeMission(m,action);
-  };
- }else{
-  action.textContent = "Ouvrir la mission";
-  action.onclick = ()=>startMission(m,action);
- }
- card.append(action);
-
- if(m.category==="discovery" || activeCategory==="discovery"){
-  const note = document.createElement("p");
-  note.className = "small";
-  note.textContent = "Récompense unique : cette découverte ne rapporte ses points qu'une seule fois.";
-  card.append(note);
- }
- return card;
-}
-
-async function startMission(m,button){
- let popup = null;
- try{
-  popup = window.open("about:blank","_blank");
-  button.disabled = true;
-  button.textContent = "Préparation…";
-  const result = await api("/api/visits/start",{
-   method:"POST",
-   body:JSON.stringify({visit_mission_id:m.id,mission_id:m.id})
-  });
-  const destination = result.partner_url || result.url;
-  if(destination){
-   if(popup) popup.location.href = destination;
-   else {window.location.href=destination;return;}
-  }else if(popup) popup.close();
-  button.textContent = "J'ai effectué la mission";
-  button.disabled = false;
-  button.onclick = ()=>{
-   button.textContent = "Obtenir ma récompense";
-   button.onclick = ()=>completeMission(m,button);
-  };
-  await loadMissions();
- }catch(error){
-  if(popup) popup.close();
-  button.disabled = false;
-  button.textContent = "Ouvrir la mission";
-  const messages = {
-   daily_mission_limit_reached:"Tu as atteint ta limite de missions pour cette période.",
-   discovery_already_completed:"Cette découverte a déjà été récompensée.",
-   visit_already_claimed_today:"Cette mission a déjà été prise en compte.",
-   country_not_eligible:"Cette mission n'est pas disponible dans ton pays.",
-   vip_required:"Cette mission est réservée aux membres VIP."
-  };
-  notify(messages[error.message] || error.message);
- }
-}
-
-async function completeMission(m,button){
- try{
-  button.disabled = true;
-  button.textContent = "Confirmation…";
-  const result = await api("/api/visits/complete",{
-   method:"POST",
-   body:JSON.stringify({visit_mission_id:m.id,mission_id:m.id})
-  });
-  notify(result.credited_points ? `+${result.credited_points} point(s) ajouté(s) !` : "Mission confirmée.");
-  await loadMe();
-  await loadMissions();
- }catch(error){
-  button.disabled = false;
-  button.textContent = "Obtenir ma récompense";
-  const messages = {
-   wait_five_seconds_before_returning:"Attends encore quelques secondes après l'ouverture du lien, puis réessaie.",
-   visit_already_completed:"Cette mission a déjà été validée.",
-   visit_not_started:"Tu dois d'abord ouvrir cette mission."
-  };
-  notify(messages[error.message] || error.message);
- }
-}
-
-async function loadVipProgress(){
- if(currentMembership!=="vip") return;
- try{
-  const data = await api("/api/vip/progress");
-  const youtube = data.youtube || {completed:0,total:0};
-  const quizzes = data.quizzes || {completed:0,total:0};
-  const youtubeText = `${youtube.completed}/${youtube.total}`;
-  const quizText = `${quizzes.completed}/${quizzes.total}`;
-
-  ["vipYoutubeCount","vipTabYoutubeCount"].forEach(id=>{
-   if($(id)) $(id).textContent = youtubeText;
-  });
-  ["vipFilterQuizCount","vipTabQuizCount"].forEach(id=>{
-   if($(id)) $(id).textContent = quizText;
-  });
- }catch(error){
-  console.error("Erreur progression VIP :",error);
- }
-}
-
-async function loadVipTabMissions(){
- if(currentMembership!=="vip") return;
-
- const box = $("vipTabYoutubeMissions");
- box.innerHTML = '<div class="empty">Chargement des missions YouTube…</div>';
-
- try{
-  const data = await api("/api/visits?category=visit&tier=vip");
-  const rows = (data.missions || []).filter(m=>m.platform==="YouTube");
-  box.innerHTML = "";
-
-  if(!rows.length){
-   box.innerHTML = '<div class="empty">Aucune mission YouTube disponible pour le moment.</div>';
-   return;
+  if (!initData || !env.TELEGRAM_BOT_TOKEN) {
+    throw new Error("telegram_auth_required");
   }
 
-  const previousCategory = activeCategory;
-  activeCategory = "visit";
-  rows.forEach(m=>box.append(makeMissionCard(m)));
-  activeCategory = previousCategory;
- }catch(error){
-  box.innerHTML = "";
-  const message = document.createElement("div");
-  message.className = "empty";
-  message.textContent = "Impossible de charger les missions : "+error.message;
-  box.append(message);
- }
-}
+  const params = new URLSearchParams(initData);
+  const receivedHash = params.get("hash");
+  if (!receivedHash) throw new Error("telegram_auth_invalid");
 
-async function loadQuizzes(boxId="vipQuizzes"){
- if(currentMembership!=="vip" || quizLoading) return;
+  params.delete("hash");
 
- quizLoading = true;
- const box = $(boxId);
- box.innerHTML = '<div class="empty">Chargement des quiz…</div>';
+  const dataCheckString = [...params.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
 
- try{
-  const data = await api("/api/quizzes");
-  quizUsedToday = Number(data.used_today || 0);
-  $("quizQuota").textContent = `${quizUsedToday}/41 activités VIP utilisées aujourd’hui`;
-  box.innerHTML = "";
+  const secretKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode("WebAppData"),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
 
-  const rows = data.quizzes || [];
-  if(!rows.length){
-   box.innerHTML = '<div class="empty">Tous les quiz disponibles ont été complétés pour aujourd’hui. Reviens demain !</div>';
-   await loadVipProgress();
-   return;
+  const secret = await crypto.subtle.sign(
+    "HMAC",
+    secretKey,
+    new TextEncoder().encode(env.TELEGRAM_BOT_TOKEN)
+  );
+
+  const validationKey = await crypto.subtle.importKey(
+    "raw",
+    secret,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+
+  const calculatedHash = hex(
+    await crypto.subtle.sign(
+      "HMAC",
+      validationKey,
+      new TextEncoder().encode(dataCheckString)
+    )
+  );
+
+  if (!safeEqual(calculatedHash, receivedHash)) {
+    throw new Error("telegram_auth_invalid");
   }
 
-  rows.forEach(quiz=>{
-   const card = document.createElement("article");
-   card.className = "card mission-card";
+  const authDate = Number(params.get("auth_date") || 0);
+  if (!authDate || Math.abs(Date.now() / 1000 - authDate) > 86400) {
+    throw new Error("telegram_auth_expired");
+  }
 
-   const title = document.createElement("div");
-   title.className = "mission-title";
-   title.textContent = quiz.title || "Quiz VIP";
+  let user;
+  try {
+    user = JSON.parse(params.get("user") || "{}");
+  } catch {
+    throw new Error("telegram_user_invalid");
+  }
 
-   const question = document.createElement("p");
-   question.className = "mission-desc";
-   question.textContent = quiz.question || "";
+  if (!user.id) throw new Error("telegram_user_invalid");
+  return user;
+}
 
-   const options = document.createElement("div");
-   options.style.display = "grid";
-   options.style.gap = "8px";
+async function requireUser(request, env) {
+  const telegram = await telegramUser(request, env);
+  const telegramId = String(telegram.id);
 
-   const feedback = document.createElement("p");
-   feedback.className = "small";
+  await env.DB.prepare(`
+    INSERT INTO users (telegram_id, username, first_name)
+    VALUES (?, ?, ?)
+    ON CONFLICT(telegram_id) DO UPDATE SET
+      username=excluded.username,
+      first_name=excluded.first_name,
+      updated_at=CURRENT_TIMESTAMP
+  `).bind(
+    telegramId,
+    telegram.username || null,
+    telegram.first_name || null
+  ).run();
 
-   const submit = document.createElement("button");
-   submit.className = "btn";
-   submit.textContent = "Valider ma réponse";
+  return telegramId;
+}
 
-   let selected = "";
+async function balance(env, telegramId) {
+  const row = await env.DB.prepare(`
+    SELECT
+      COALESCE(
+        (SELECT SUM(points)
+         FROM points_ledger
+         WHERE telegram_id=?), 0
+      )
+      -
+      COALESCE(
+        (SELECT SUM(points)
+         FROM withdrawals
+         WHERE telegram_id=?
+           AND status IN ('pending','approved','paid')), 0
+      ) AS points
+  `).bind(telegramId, telegramId).first();
 
-   (quiz.options || []).forEach(option=>{
-    const label = document.createElement("label");
-    label.className = "quiz-option";
+  return Number(row?.points || 0);
+}
 
-    const radio = document.createElement("input");
-    radio.type = "radio";
-    radio.name = "quiz-"+boxId+"-"+quiz.id;
-    radio.value = String(option);
-    radio.addEventListener("change",()=>{selected=String(option);});
+function isAdmin(request, env) {
+  return Boolean(
+    env.ADMIN_SECRET &&
+    safeEqual(
+      request.headers.get("x-admin-secret") || "",
+      env.ADMIN_SECRET
+    )
+  );
+}
 
-    const optionText = document.createElement("span");
-    optionText.textContent = String(option);
+function validHttpsUrl(value) {
+  try {
+    return new URL(String(value || "")).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
-    label.append(radio,optionText);
-    options.append(label);
-   });
+async function dailyUsage(env, telegramId, tier = null) {
+  let missionRows;
+  let visitRows;
 
-   submit.onclick = async()=>{
-    if(!selected){
-     notify("Choisis une réponse avant de valider.");
-     return;
+  if (tier) {
+    missionRows = await env.DB.prepare(`
+      SELECT COUNT(*) AS n
+      FROM mission_daily_claims c
+      JOIN missions m ON m.id=c.mission_id
+      WHERE c.telegram_id=?
+        AND c.window_start >= datetime('now','-24 hours')
+        AND m.tier=?
+    `).bind(telegramId, tier).first();
+
+    visitRows = await env.DB.prepare(`
+      SELECT COUNT(*) AS n
+      FROM visit_claims c
+      JOIN visit_missions m ON m.id=c.visit_mission_id
+      WHERE c.telegram_id=?
+        AND c.started_at >= datetime('now','-24 hours')
+        AND m.category='visit'
+        AND m.tier=?
+    `).bind(telegramId, tier).first();
+  } else {
+    missionRows = await env.DB.prepare(`
+      SELECT COUNT(*) AS n
+      FROM mission_daily_claims
+      WHERE telegram_id=?
+        AND window_start >= datetime('now','-24 hours')
+    `).bind(telegramId).first();
+
+    visitRows = await env.DB.prepare(`
+      SELECT COUNT(*) AS n
+      FROM visit_claims c
+      JOIN visit_missions m ON m.id=c.visit_mission_id
+      WHERE c.telegram_id=?
+        AND c.started_at >= datetime('now','-24 hours')
+        AND m.category='visit'
+    `).bind(telegramId).first();
+  }
+
+  let quizRows = { n: 0 };
+
+  if (tier === "vip" || tier === null) {
+    quizRows = await env.DB.prepare(`
+      SELECT COUNT(*) AS n
+      FROM vip_quiz_claims
+      WHERE telegram_id=?
+        AND completed_at >= datetime('now','-24 hours')
+        AND status='completed'
+    `).bind(telegramId).first();
+  }
+
+  return Number(missionRows?.n || 0) +
+    Number(visitRows?.n || 0) +
+    Number(quizRows?.n || 0);
+}
+
+async function getUser(env, telegramId) {
+  return env.DB.prepare(`
+    SELECT telegram_id, username, first_name,
+           language, country, membership, created_at
+    FROM users
+    WHERE telegram_id=?
+  `).bind(telegramId).first();
+}
+
+async function handle(request, env) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204 });
+  }
+
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method;
+
+  if (path === "/api/health" && method === "GET") {
+    return json({
+      ok: true,
+      app: "CashRadar Europe",
+      version: "1.3.0"
+    });
+  }
+
+  if (path === "/api/partner/complete" && method === "POST") {
+    const raw = await request.text();
+    const signature =
+      request.headers.get("x-partner-signature") || "";
+
+    if (
+      !env.PARTNER_WEBHOOK_SECRET ||
+      !safeEqual(
+        await hmacHex(env.PARTNER_WEBHOOK_SECRET, raw),
+        signature
+      )
+    ) {
+      return json({ error: "invalid_partner_signature" }, 401);
     }
 
-    submit.disabled = true;
-    submit.textContent = "Vérification…";
-
-    try{
-     const result = await api("/api/quizzes/answer",{
-      method:"POST",
-      body:JSON.stringify({quiz_id:quiz.id,answer:selected})
-     });
-
-     if(result.correct){
-      quizUsedToday += 1;
-      $("quizQuota").textContent = `${quizUsedToday}/41 activités VIP utilisées aujourd’hui`;
-      feedback.textContent = `Bonne réponse ! +${result.credited_points} point(s) ajouté(s).`;
-      feedback.style.color = "#8ee4b1";
-      submit.textContent = "Quiz terminé";
-      options.querySelectorAll("input").forEach(input=>input.disabled=true);
-      await loadMe();
-      await loadVipProgress();
-     }else{
-      feedback.textContent = result.message || "Mauvaise réponse. Essaie encore.";
-      feedback.style.color = "#f5d58a";
-      submit.disabled = false;
-      submit.textContent = "Réessayer";
-     }
-    }catch(error){
-     feedback.textContent = error.message==="daily_mission_limit_reached"
-      ? "La limite quotidienne de 41 activités est atteinte."
-      : error.message==="quiz_already_completed"
-       ? "Ce quiz est déjà terminé."
-       : error.message;
-     submit.disabled = false;
-     submit.textContent = "Valider ma réponse";
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return json({ error: "invalid_json" }, 400);
     }
-   };
 
-   const reward = document.createElement("div");
-   reward.className = "points";
-   reward.textContent = "+"+Number(quiz.points || 1)+" point(s)";
+    if (
+      !body.event_id ||
+      !body.telegram_user_id ||
+      !Number.isInteger(Number(body.mission_id)) ||
+      !COUNTRIES.has(body.country)
+    ) {
+      return json({ error: "invalid_event" }, 400);
+    }
 
-   card.append(title,question,options,reward,submit,feedback);
-   box.append(card);
-  });
+    const mission = await env.DB.prepare(`
+      SELECT *
+      FROM missions
+      WHERE id=? AND active=1
+    `).bind(Number(body.mission_id)).first();
 
-  await loadVipProgress();
- }catch(error){
-  box.innerHTML = "";
-  const message = document.createElement("div");
-  message.className = "empty";
-  message.textContent = "Impossible de charger les quiz : "+error.message;
-  box.append(message);
- }finally{
-  quizLoading = false;
- }
+    if (
+      !mission ||
+      (mission.country !== "ALL" &&
+       mission.country !== body.country)
+    ) {
+      return json({ error: "mission_not_eligible" }, 404);
+    }
+
+    const telegramId = String(body.telegram_user_id);
+
+    const start = await env.DB.prepare(`
+      SELECT *
+      FROM mission_starts
+      WHERE telegram_id=?
+        AND mission_id=?
+        AND status='started'
+    `).bind(telegramId, mission.id).first();
+
+    if (!start) return json({ error: "mission_not_started" }, 409);
+
+    if (
+      Number(mission.awarded_points) + Number(mission.points) >
+      Number(mission.budget_points)
+    ) {
+      return json({ error: "mission_budget_exhausted" }, 409);
+    }
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO partner_events(event_id) VALUES(?)
+        `).bind(String(body.event_id)),
+
+        env.DB.prepare(`
+          INSERT INTO points_ledger
+            (telegram_id, mission_id, event_id, points, description)
+          VALUES (?, ?, ?, ?, ?)
+        `).bind(
+          telegramId,
+          mission.id,
+          String(body.event_id),
+          mission.points,
+          `Mission : ${mission.title}`
+        ),
+
+        env.DB.prepare(`
+          UPDATE mission_starts
+          SET status='completed', completed_at=CURRENT_TIMESTAMP
+          WHERE telegram_id=? AND mission_id=? AND status='started'
+        `).bind(telegramId, mission.id),
+
+        env.DB.prepare(`
+          UPDATE missions
+          SET awarded_points=awarded_points+?
+          WHERE id=?
+        `).bind(mission.points, mission.id)
+      ]);
+    } catch {
+      return json({ error: "duplicate_or_database_error" }, 409);
+    }
+
+    return json({
+      ok: true,
+      credited_points: Number(mission.points)
+    });
+  }
+
+  if (path.startsWith("/api/admin/")) {
+    if (!isAdmin(request, env)) {
+      return json({ error: "admin_unauthorized" }, 401);
+    }
+
+    if (path === "/api/admin/missions" && method === "GET") {
+      const rows = await env.DB.prepare(`
+        SELECT * FROM missions ORDER BY id DESC
+      `).all();
+      return json(rows.results || []);
+    }
+
+    if (path === "/api/admin/missions" && method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "invalid_json" }, 400);
+      }
+
+      const valid =
+        typeof body.title === "string" &&
+        body.title.trim() &&
+        typeof body.description === "string" &&
+        body.description.trim() &&
+        ["FR", "BE", "ES", "DE", "ALL"].includes(body.country) &&
+        ["free", "vip"].includes(body.tier) &&
+        Number.isInteger(body.points) &&
+        body.points > 0 &&
+        typeof body.partner === "string" &&
+        body.partner.trim() &&
+        validHttpsUrl(body.url) &&
+        Number.isInteger(body.budget_points) &&
+        body.budget_points >= body.points;
+
+      if (!valid) return json({ error: "invalid_mission_fields" }, 400);
+
+      const result = await env.DB.prepare(`
+        INSERT INTO missions
+          (title, description, country, tier, points, partner,
+           url, budget_points, verification, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'partner_webhook', ?)
+      `).bind(
+        body.title.trim(),
+        body.description.trim(),
+        body.country,
+        body.tier,
+        body.points,
+        body.partner.trim(),
+        body.url,
+        body.budget_points,
+        body.active === true ? 1 : 0
+      ).run();
+
+      return json({ ok: true, id: result.meta.last_row_id });
+    }
+
+    if (path === "/api/admin/visit-missions" && method === "GET") {
+      const rows = await env.DB.prepare(`
+        SELECT * FROM visit_missions ORDER BY id DESC
+      `).all();
+      return json(rows.results || []);
+    }
+
+    if (path === "/api/admin/visit-missions" && method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "invalid_json" }, 400);
+      }
+
+      const country = body.country || "ALL";
+      const tier = body.tier || "free";
+      const category = body.category || "visit";
+
+      const valid =
+        typeof body.title === "string" &&
+        body.title.trim() &&
+        typeof body.description === "string" &&
+        body.description.trim() &&
+        PLATFORMS.has(body.platform) &&
+        ["FR", "BE", "ES", "DE", "ALL"].includes(country) &&
+        ["free", "vip"].includes(tier) &&
+        validHttpsUrl(body.url) &&
+        ["visit", "discovery"].includes(category);
+
+      if (!valid) return json({ error: "invalid_visit_mission_fields" }, 400);
+
+      const points = Number(body.points || 1);
+      if (!Number.isInteger(points) || points < 1) {
+        return json({ error: "invalid_points" }, 400);
+      }
+
+      const result = await env.DB.prepare(`
+        INSERT INTO visit_missions
+          (title, description, platform, country, tier,
+           points, url, category, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        body.title.trim(),
+        body.description.trim(),
+        body.platform,
+        country,
+        tier,
+        points,
+        body.url,
+        category,
+        body.active === false ? 0 : 1
+      ).run();
+
+      return json({
+        ok: true,
+        id: result.meta.last_row_id,
+        points
+      });
+    }
+
+    const visitActive = path.match(
+      /^\/api\/admin\/visit-missions\/(\d+)\/active$/
+    );
+
+    if (visitActive && method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "invalid_json" }, 400);
+      }
+
+      if (![0, 1, false, true].includes(body.active)) {
+        return json({ error: "invalid_active" }, 400);
+      }
+
+      const result = await env.DB.prepare(`
+        UPDATE visit_missions SET active=? WHERE id=?
+      `).bind(body.active ? 1 : 0, Number(visitActive[1])).run();
+
+      return json({
+        ok: true,
+        changed: result.meta.changes || 0
+      });
+    }
+
+    if (path === "/api/admin/withdrawals" && method === "GET") {
+      const rows = await env.DB.prepare(`
+        SELECT * FROM withdrawals ORDER BY id DESC LIMIT 200
+      `).all();
+      return json(rows.results || []);
+    }
+
+    const withdrawalStatus = path.match(
+      /^\/api\/admin\/withdrawals\/(\d+)\/status$/
+    );
+
+    if (withdrawalStatus && method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "invalid_json" }, 400);
+      }
+
+      if (!["approved", "rejected", "paid"].includes(body.status)) {
+        return json({ error: "invalid_status" }, 400);
+      }
+
+      const result = await env.DB.prepare(`
+        UPDATE withdrawals SET status=? WHERE id=?
+      `).bind(body.status, Number(withdrawalStatus[1])).run();
+
+      return json({
+        ok: true,
+        changed: result.meta.changes || 0,
+        note: "Le changement de statut ne déclenche aucun paiement."
+      });
+    }
+
+    return json({ error: "admin_route_not_found" }, 404);
+  }
+
+  let userId;
+  try {
+    userId = await requireUser(request, env);
+  } catch (error) {
+    return json({
+      error: error.message || "authentication_failed"
+    }, 401);
+  }
+
+  if (path === "/api/me" && method === "GET") {
+    const user = await getUser(env, userId);
+    const points = await balance(env, userId);
+    return json({
+      user,
+      points,
+      euros: (points * EUROS_PER_POINT).toFixed(2),
+      euros_per_point: EUROS_PER_POINT
+    });
+  }
+
+  if (path === "/api/vip/progress" && method === "GET") {
+    const user = await getUser(env, userId);
+
+    if (user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    const youtubeTotal = await env.DB.prepare(`
+      SELECT COUNT(*) AS total
+      FROM visit_missions
+      WHERE active=1
+        AND category='visit'
+        AND tier='vip'
+        AND platform='YouTube'
+        AND (country=? OR country='ALL')
+    `).bind(user.country).first();
+
+    const youtubeCompleted = await env.DB.prepare(`
+      SELECT COUNT(DISTINCT c.visit_mission_id) AS completed
+      FROM visit_claims c
+      JOIN visit_missions m ON m.id=c.visit_mission_id
+      WHERE c.telegram_id=?
+        AND c.status='completed'
+        AND m.active=1
+        AND m.category='visit'
+        AND m.tier='vip'
+        AND m.platform='YouTube'
+        AND (m.country=? OR m.country='ALL')
+    `).bind(userId, user.country).first();
+
+    const quizTotal = await env.DB.prepare(`
+      SELECT COUNT(*) AS total
+      FROM vip_quizzes
+      WHERE active=1
+    `).first();
+
+    const quizCompleted = await env.DB.prepare(`
+      SELECT COUNT(DISTINCT c.quiz_id) AS completed
+      FROM vip_quiz_claims c
+      JOIN vip_quizzes q ON q.id=c.quiz_id
+      WHERE c.telegram_id=?
+        AND c.status='completed'
+        AND q.active=1
+    `).bind(userId).first();
+
+    return json({
+      youtube: {
+        completed: Number(youtubeCompleted?.completed || 0),
+        total: Number(youtubeTotal?.total || 0)
+      },
+      quizzes: {
+        completed: Number(quizCompleted?.completed || 0),
+        total: Number(quizTotal?.total || 0)
+      }
+    });
+  }
+
+  if (path === "/api/profile" && method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    if (!COUNTRIES.has(body.country) || !LANGUAGES.has(body.language)) {
+      return json({ error: "invalid_profile" }, 400);
+    }
+
+    await env.DB.prepare(`
+      UPDATE users
+      SET country=?, language=?, updated_at=CURRENT_TIMESTAMP
+      WHERE telegram_id=?
+    `).bind(body.country, body.language, userId).run();
+
+    return json({ ok: true });
+  }
+
+  if (path === "/api/missions" && method === "GET") {
+    const user = await getUser(env, userId);
+    const cap = user.membership === "vip"
+      ? VIP_DAILY_LIMIT
+      : FREE_DAILY_LIMIT;
+
+    const usage = await env.DB.prepare(`
+      SELECT COUNT(*) AS used
+      FROM mission_daily_claims
+      WHERE telegram_id=?
+        AND window_start >= datetime('now','-24 hours')
+    `).bind(userId).first();
+
+    const rows = await env.DB.prepare(`
+      SELECT id, title, description, country, tier,
+             points, partner, url
+      FROM missions
+      WHERE active=1
+        AND (country=? OR country='ALL')
+        AND (tier='free' OR ?='vip')
+      ORDER BY id DESC
+    `).bind(user.country, user.membership).all();
+
+    const used = Number(usage?.used || 0);
+    return json({
+      missions: rows.results || [],
+      daily_limit: cap,
+      used_today: used,
+      remaining: Math.max(0, cap - used),
+      membership: user.membership
+    });
+  }
+
+  if (path === "/api/missions/start" && method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const missionId = Number(body.mission_id);
+    if (!Number.isInteger(missionId) || missionId < 1) {
+      return json({ error: "invalid_mission_id" }, 400);
+    }
+
+    const mission = await env.DB.prepare(`
+      SELECT * FROM missions WHERE id=? AND active=1
+    `).bind(missionId).first();
+
+    if (!mission) return json({ error: "mission_not_found" }, 404);
+
+    const user = await getUser(env, userId);
+    if (
+      mission.country !== "ALL" &&
+      mission.country !== user.country
+    ) return json({ error: "country_not_eligible" }, 403);
+
+    if (mission.tier === "vip" && user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    const cap = user.membership === "vip"
+      ? VIP_DAILY_LIMIT
+      : FREE_DAILY_LIMIT;
+    const used = await dailyUsage(env, userId);
+
+    if (used >= cap) {
+      return json({ error: "daily_mission_limit_reached" }, 429);
+    }
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO mission_starts (telegram_id, mission_id)
+          VALUES (?, ?)
+        `).bind(userId, mission.id),
+        env.DB.prepare(`
+          INSERT INTO mission_daily_claims (telegram_id, mission_id)
+          VALUES (?, ?)
+        `).bind(userId, mission.id)
+      ]);
+    } catch {
+      return json({ error: "mission_already_started_or_claimed" }, 409);
+    }
+
+    return json({
+      ok: true,
+      partner_url: mission.url,
+      remaining: Math.max(0, cap - used - 1),
+      note: "Mission démarrée. Les points sont crédités après confirmation authentifiée du partenaire."
+    });
+  }
+
+  if (path === "/api/quizzes" && method === "GET") {
+    const user = await getUser(env, userId);
+    if (user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    const used = await dailyUsage(env, userId, "vip");
+
+    const result = await env.DB.prepare(`
+      SELECT q.id, q.title, q.question, q.options_json, q.points
+      FROM vip_quizzes q
+      WHERE q.active=1
+        AND NOT EXISTS (
+          SELECT 1
+          FROM vip_quiz_claims c
+          WHERE c.telegram_id=?
+            AND c.quiz_id=q.id
+            AND c.claim_day=date('now')
+        )
+      ORDER BY q.id ASC
+    `).bind(userId).all();
+
+    const quizzes = (result.results || []).map(q => {
+      let options = [];
+      try {
+        options = JSON.parse(q.options_json);
+      } catch {
+        options = [];
+      }
+      return {
+        id: q.id,
+        title: q.title,
+        question: q.question,
+        options,
+        points: Number(q.points || 1)
+      };
+    });
+
+    return json({
+      quizzes,
+      daily_limit: VIP_DAILY_LIMIT,
+      used_today: used,
+      remaining: Math.max(0, VIP_DAILY_LIMIT - used)
+    });
+  }
+
+  if (path === "/api/quizzes/answer" && method === "POST") {
+    const user = await getUser(env, userId);
+    if (user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const quizId = Number(body.quiz_id);
+    const answer = String(body.answer || "").trim();
+
+    if (!Number.isInteger(quizId) || quizId < 1 || !answer) {
+      return json({ error: "invalid_answer" }, 400);
+    }
+
+    const used = await dailyUsage(env, userId, "vip");
+    if (used >= VIP_DAILY_LIMIT) {
+      return json({ error: "daily_mission_limit_reached" }, 429);
+    }
+
+    const quiz = await env.DB.prepare(`
+      SELECT id, title, correct_answer, points
+      FROM vip_quizzes
+      WHERE id=? AND active=1
+    `).bind(quizId).first();
+
+    if (!quiz) return json({ error: "quiz_not_found" }, 404);
+
+    const alreadyClaimed = await env.DB.prepare(`
+      SELECT id
+      FROM vip_quiz_claims
+      WHERE telegram_id=?
+        AND quiz_id=?
+        AND claim_day=date('now')
+    `).bind(userId, quizId).first();
+
+    if (alreadyClaimed) {
+      return json({ error: "quiz_already_completed" }, 409);
+    }
+
+    if (answer !== String(quiz.correct_answer)) {
+      return json({
+        ok: true,
+        correct: false,
+        message: "Mauvaise réponse. Réessaie."
+      });
+    }
+
+    const eventId =
+      `vip-quiz-${userId}-${quizId}-${new Date().toISOString().slice(0, 10)}`;
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO vip_quiz_claims
+            (telegram_id, quiz_id, selected_answer, status,
+             points_awarded, completed_at)
+          VALUES (?, ?, ?, 'completed', ?, CURRENT_TIMESTAMP)
+        `).bind(
+          userId,
+          quizId,
+          answer,
+          Number(quiz.points || 1)
+        ),
+
+        env.DB.prepare(`
+          INSERT INTO points_ledger
+            (telegram_id, mission_id, event_id, points, description)
+          VALUES (?, NULL, ?, ?, ?)
+        `).bind(
+          userId,
+          eventId,
+          Number(quiz.points || 1),
+          `Quiz VIP : ${quiz.title}`
+        )
+      ]);
+    } catch {
+      return json({
+        error: "quiz_already_completed_or_database_error"
+      }, 409);
+    }
+
+    return json({
+      ok: true,
+      correct: true,
+      credited_points: Number(quiz.points || 1),
+      remaining: Math.max(0, VIP_DAILY_LIMIT - used - 1)
+    });
+  }
+
+  if (path === "/api/visits" && method === "GET") {
+    const user = await getUser(env, userId);
+    const category = url.searchParams.get("category") || "visit";
+    const requestedTier = url.searchParams.get("tier") || "free";
+
+    if (
+      !["visit", "discovery"].includes(category) ||
+      !["free", "vip"].includes(requestedTier)
+    ) {
+      return json({ error: "invalid_category" }, 400);
+    }
+
+    const cap = requestedTier === "vip"
+      ? VIP_DAILY_LIMIT
+      : FREE_DAILY_LIMIT;
+
+    const used = category === "visit"
+      ? await dailyUsage(env, userId, requestedTier)
+      : 0;
+
+    let missions = [];
+
+    if (category === "discovery") {
+      const result = await env.DB.prepare(`
+        SELECT
+          m.id, m.title, m.description, m.platform,
+          m.country, m.tier, m.points, m.url, m.category
+        FROM visit_missions m
+        WHERE m.active=1
+          AND m.category='discovery'
+          AND (m.country=? OR m.country='ALL')
+          AND (m.tier='free' OR ?='vip')
+          AND NOT EXISTS (
+            SELECT 1
+            FROM discovery_claims d
+            WHERE d.telegram_id=?
+              AND d.visit_mission_id=m.id
+          )
+        ORDER BY m.id ASC
+        LIMIT 5
+      `).bind(user.country, user.membership, userId).all();
+
+      missions = result.results || [];
+    } else if (
+      requestedTier === "vip" &&
+      user.membership !== "vip"
+    ) {
+      missions = [];
+    } else {
+      const result = await env.DB.prepare(`
+        SELECT
+          id, title, description, platform,
+          country, tier, points, url, category
+        FROM visit_missions
+        WHERE active=1
+          AND category='visit'
+          AND tier=?
+          AND (country=? OR country='ALL')
+        ORDER BY id ASC
+      `).bind(requestedTier, user.country).all();
+
+      const catalogue = result.results || [];
+      const day = Math.floor(Date.now() / 86400000);
+      const offset = catalogue.length ? day % catalogue.length : 0;
+      const rotated = catalogue.length
+        ? catalogue.slice(offset).concat(catalogue.slice(0, offset))
+        : [];
+      const todaySet = rotated.slice(0, cap);
+
+      const claimResult = await env.DB.prepare(`
+        SELECT visit_mission_id, status
+        FROM visit_claims
+        WHERE telegram_id=?
+          AND started_at >= datetime('now','-24 hours')
+      `).bind(userId).all();
+
+      const claims = claimResult.results || [];
+
+      const completedIds = new Set(
+        claims.filter(row => row.status === "completed")
+          .map(row => Number(row.visit_mission_id))
+      );
+
+      const startedIds = new Set(
+        claims.filter(row => row.status === "started")
+          .map(row => Number(row.visit_mission_id))
+      );
+
+      missions = todaySet
+        .filter(mission => !completedIds.has(Number(mission.id)))
+        .filter((mission, index) =>
+          startedIds.has(Number(mission.id)) ||
+          index < Math.max(0, cap - used) + startedIds.size
+        )
+        .map(mission => ({
+          ...mission,
+          status: startedIds.has(Number(mission.id))
+            ? "started"
+            : "todo"
+        }));
+    }
+
+    const now = new Date();
+    const nextRefresh = new Date(Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1
+    ));
+
+    return json({
+      missions,
+      daily_limit: cap,
+      used_today: used,
+      remaining: Math.max(0, cap - used),
+      membership: user.membership,
+      category,
+      next_refresh_at: Math.floor(nextRefresh.getTime() / 1000)
+    });
+  }
+
+  if (path === "/api/visits/start" && method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const missionId = Number(
+      body.visit_mission_id ?? body.mission_id
+    );
+
+    if (!Number.isInteger(missionId) || missionId < 1) {
+      return json({ error: "invalid_mission_id" }, 400);
+    }
+
+    const mission = await env.DB.prepare(`
+      SELECT *
+      FROM visit_missions
+      WHERE id=? AND active=1
+    `).bind(missionId).first();
+
+    if (!mission) return json({ error: "visit_not_found" }, 404);
+
+    const user = await getUser(env, userId);
+
+    if (
+      mission.country !== "ALL" &&
+      mission.country !== user.country
+    ) {
+      return json({ error: "country_not_eligible" }, 403);
+    }
+
+    if (mission.tier === "vip" && user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    if (!validHttpsUrl(mission.url)) {
+      return json({ error: "invalid_mission_url" }, 400);
+    }
+
+    if (mission.category === "discovery") {
+      const alreadyClaimed = await env.DB.prepare(`
+        SELECT id
+        FROM discovery_claims
+        WHERE telegram_id=? AND visit_mission_id=?
+      `).bind(userId, missionId).first();
+
+      if (alreadyClaimed) {
+        return json({ error: "discovery_already_completed" }, 409);
+      }
+    }
+
+    const used = mission.category === "visit"
+      ? await dailyUsage(env, userId, mission.tier)
+      : 0;
+
+    const cap = mission.tier === "vip"
+      ? VIP_DAILY_LIMIT
+      : FREE_DAILY_LIMIT;
+
+    if (mission.category === "visit" && used >= cap) {
+      return json({ error: "daily_mission_limit_reached" }, 429);
+    }
+
+    try {
+      await env.DB.prepare(`
+        INSERT INTO visit_claims
+          (telegram_id, visit_mission_id, status)
+        VALUES (?, ?, 'started')
+      `).bind(userId, missionId).run();
+    } catch {
+      return json({ error: "visit_already_claimed_today" }, 409);
+    }
+
+    return json({
+      ok: true,
+      visit_mission_id: missionId,
+      url: mission.url,
+      partner_url: mission.url,
+      minimum_seconds: 5,
+      remaining: Math.max(0, cap - used - 1)
+    });
+  }
+
+  if (path === "/api/visits/complete" && method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const missionId = Number(
+      body.visit_mission_id ?? body.mission_id
+    );
+
+    if (!Number.isInteger(missionId) || missionId < 1) {
+      return json({ error: "invalid_mission_id" }, 400);
+    }
+
+    const claim = await env.DB.prepare(`
+      SELECT
+        c.id, c.status, c.started_at, c.event_id,
+        m.points, m.title, m.category
+      FROM visit_claims c
+      JOIN visit_missions m ON m.id=c.visit_mission_id
+      WHERE c.telegram_id=? AND c.visit_mission_id=?
+      ORDER BY c.id DESC
+      LIMIT 1
+    `).bind(userId, missionId).first();
+
+    if (!claim) return json({ error: "visit_not_started" }, 404);
+    if (claim.status === "completed") {
+      return json({ error: "visit_already_completed" }, 409);
+    }
+
+    const startedAt = Date.parse(
+      String(claim.started_at).replace(" ", "T") + "Z"
+    );
+    const elapsed = (Date.now() - startedAt) / 1000;
+
+    if (!Number.isFinite(elapsed)) {
+      return json({ error: "invalid_start_time" }, 400);
+    }
+
+    if (elapsed < 5) {
+      return json({
+        error: "wait_five_seconds_before_returning",
+        seconds_remaining: Math.max(1, Math.ceil(5 - elapsed))
+      }, 429);
+    }
+
+    const eventId = `visit-${claim.id}`;
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`
+          UPDATE visit_claims
+          SET status='completed',
+              completed_at=CURRENT_TIMESTAMP,
+              event_id=?
+          WHERE id=? AND status='started'
+        `).bind(eventId, claim.id),
+
+        env.DB.prepare(`
+          INSERT INTO points_ledger
+            (telegram_id, mission_id, event_id, points, description)
+          SELECT ?, NULL, ?, ?, ?
+          WHERE EXISTS (
+            SELECT 1
+            FROM visit_claims
+            WHERE id=? AND status='completed' AND event_id=?
+          )
+        `).bind(
+          userId,
+          eventId,
+          Number(claim.points),
+          `Visite déclarée : ${claim.title}`,
+          claim.id,
+          eventId
+        ),
+
+        ...(claim.category === "discovery"
+          ? [
+              env.DB.prepare(`
+                INSERT OR IGNORE INTO discovery_claims
+                  (telegram_id, visit_mission_id)
+                VALUES (?, ?)
+              `).bind(userId, missionId)
+            ]
+          : [])
+      ]);
+    } catch {
+      return json({
+        error: "visit_already_completed_or_database_error"
+      }, 409);
+    }
+
+    return json({
+      ok: true,
+      credited_points: Number(claim.points),
+      euros: (
+        Number(claim.points) * EUROS_PER_POINT
+      ).toFixed(2),
+      note: "Mission confirmée."
+    });
+  }
+
+  if (path === "/api/withdrawals" && method === "GET") {
+    const rows = await env.DB.prepare(`
+      SELECT id, points, payout_method, payout_details,
+             status, created_at
+      FROM withdrawals
+      WHERE telegram_id=?
+      ORDER BY id DESC
+    `).bind(userId).all();
+
+    return json({
+      withdrawals: rows.results || [],
+      balance: await balance(env, userId),
+      minimum_points: MIN_WITHDRAWAL_POINTS
+    });
+  }
+
+  if (path === "/api/withdrawals" && method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const points = Number(body.points);
+    const payoutMethod = String(body.payout_method || "").trim();
+    const details = String(
+      body.payout_details ?? body.demo_reference ?? ""
+    ).trim();
+
+    if (
+      !Number.isInteger(points) ||
+      points < MIN_WITHDRAWAL_POINTS ||
+      !payoutMethod ||
+      !details
+    ) {
+      return json({
+        error: "invalid_withdrawal",
+        minimum_points: MIN_WITHDRAWAL_POINTS
+      }, 400);
+    }
+
+    const currentBalance = await balance(env, userId);
+    if (points > currentBalance) {
+      return json({
+        error: "insufficient_points",
+        available_points: currentBalance
+      }, 400);
+    }
+
+    const pending = await env.DB.prepare(`
+      SELECT id
+      FROM withdrawals
+      WHERE telegram_id=?
+        AND status IN ('pending','approved')
+      LIMIT 1
+    `).bind(userId).first();
+
+    if (pending) {
+      return json({ error: "withdrawal_already_pending" }, 409);
+    }
+
+    const result = await env.DB.prepare(`
+      INSERT INTO withdrawals
+        (telegram_id, points, payout_method, payout_details)
+      VALUES (?, ?, ?, ?)
+    `).bind(userId, points, payoutMethod, details).run();
+
+    return json({
+      ok: true,
+      withdrawal_id: result.meta.last_row_id,
+      status: "pending",
+      note: "Demande enregistrée. Aucun paiement automatique n'est effectué."
+    });
+  }
+
+  if (path === "/api/ledger" && method === "GET") {
+    const rows = await env.DB.prepare(`
+      SELECT id, points, description, created_at
+      FROM points_ledger
+      WHERE telegram_id=?
+      ORDER BY id DESC
+      LIMIT 200
+    `).bind(userId).all();
+
+    return json({
+      entries: rows.results || [],
+      balance: await balance(env, userId)
+    });
+  }
+
+  return json({ error: "route_not_found" }, 404);
 }
 
-async function loadMissions(){
- const box = $("missions");
- box.innerHTML = '<div class="empty">Chargement des missions…</div>';
- $("quota").textContent = "";
-
- const isVip = activeCategory==="visit" && activeTier==="vip";
- $("vipMissionProgress").classList.toggle("hidden",!isVip);
- $("vipFilterQuizArea").classList.toggle("hidden",!isVip);
-
- if(isVip && currentMembership!=="vip"){
-  box.innerHTML = '<div class="empty">🔒 Les missions VIP sont réservées aux membres VIP.</div>';
-  $("missionIntro").textContent = "Espace réservé aux membres VIP.";
-  return;
- }
-
- const params = new URLSearchParams({category:activeCategory});
- if(activeCategory==="visit") params.set("tier",activeTier);
-
- try{
-  const data = await api("/api/visits?"+params.toString());
-  box.innerHTML = "";
-
-  if(data.next_refresh_at) startCountdown(data.next_refresh_at);
-
-  if(activeCategory==="discovery"){
-   $("missionIntro").textContent = "Tes missions de découverte.";
-   $("quota").textContent = "Chaque découverte ne peut être récompensée qu'une seule fois.";
-  }else if(activeTier==="vip"){
-   $("missionIntro").textContent = "Tes missions réservées aux membres VIP.";
-   $("quota").textContent = `${data.used_today||0}/${data.daily_limit||41} missions utilisées — ${data.remaining??0} restantes.`;
-   await loadVipProgress();
-  }else{
-   $("missionIntro").textContent = "Tes missions gratuites du jour.";
-   $("quota").textContent = `${data.used_today||0}/${data.daily_limit||15} missions utilisées — ${data.remaining??0} restantes.`;
+export default {
+  async fetch(request, env) {
+    try {
+      return cors(await handle(request, env));
+    } catch (error) {
+      return cors(json({
+        error: "internal_error",
+        message: error?.message || "unknown_error"
+      }, 500));
+    }
   }
-
-  let rows = data.missions || [];
-  if(isVip){
-   rows = rows.filter(m=>m.platform==="YouTube");
-   await loadQuizzes("vipFilterQuizzes");
-  }
-
-  if(!rows.length){
-   const empty = document.createElement("div");
-   empty.className = "empty";
-   empty.textContent = activeCategory==="discovery"
-    ? "Aucune découverte disponible pour le moment."
-    : isVip
-     ? "Aucune mission YouTube VIP disponible pour le moment."
-     : "Aucune mission disponible dans cette catégorie pour le moment.";
-   box.append(empty);
-   return;
-  }
-
-  rows.forEach(m=>box.append(makeMissionCard(m)));
- }catch(error){
-  box.innerHTML = "";
-  const message = document.createElement("div");
-  message.className = "empty";
-  message.textContent = "Impossible de charger les missions : "+error.message;
-  box.append(message);
- }
-}
-
-function withdrawalStatusLabel(status){
- return ({pending:"En attente",approved:"Approuvée",rejected:"Refusée",paid:"Payée"})[status] || status;
-}
-
-async function loadWithdrawals(){
- const box = $("withdrawals");
- box.innerHTML = '<div class="empty">Chargement de l’historique…</div>';
- try{
-  const data = await api("/api/withdrawals");
-  const rows = Array.isArray(data) ? data : (data.withdrawals || []);
-  if(typeof data.balance==="number"){
-   currentPoints = data.balance;
-   $("walletPoints").textContent = currentPoints.toLocaleString("fr-FR");
-   $("walletEuros").textContent = money(currentPoints*EUROS_PER_POINT);
-  }
-  box.innerHTML = "";
-  if(!rows.length){
-   const empty = document.createElement("div");
-   empty.className = "empty";
-   empty.textContent = "Aucune demande de retrait pour le moment.";
-   box.append(empty);
-   return;
-  }
-  rows.forEach(item=>{
-   const card = document.createElement("div");
-   card.className = "card";
-   const top = document.createElement("div");
-   top.className = "row";
-   const title = document.createElement("strong");
-   title.textContent = `Demande #${item.id}`;
-   const status = document.createElement("span");
-   status.className = "pill "+(item.status==="paid" ? "done" : item.status==="rejected" ? "" : "pending");
-   status.textContent = withdrawalStatusLabel(item.status);
-   top.append(title,status);
-   const details = document.createElement("p");
-   details.className = "small";
-   details.textContent = `${Number(item.points).toLocaleString("fr-FR")} points — ${money(Number(item.points)*EUROS_PER_POINT)} €`;
-   const method = document.createElement("p");
-   method.className = "small";
-   method.textContent = "Moyen : "+(item.payout_method || "Non précisé");
-   const date = document.createElement("p");
-   date.className = "small";
-   date.textContent = item.created_at ? "Date : "+item.created_at : "";
-   card.append(top,details,method,date);
-   box.append(card);
-  });
- }catch(error){
-  box.innerHTML = "";
-  const message = document.createElement("div");
-  message.className = "empty";
-  message.textContent = "Impossible de charger l'historique : "+error.message;
-  box.append(message);
- }
-}
-
-$("refresh").onclick = async()=>{
- try{
-  await loadMe();
-  await loadMissions();
-  if(currentMembership==="vip") await loadQuizzes();
- }catch(error){
-  notify(error.message);
- }
 };
-
-$("goVipMissions").onclick = ()=>{
- if(currentMembership!=="vip"){
-  tab("vip");
-  return;
- }
- tab("missions");
- setFilter("visit","vip");
-};
-
-$("joinVipButton").onclick = ()=>{
- const message = "Bonjour, je veux faire de la monnaie.";
- const link = "https://t.me/Lionpronoofficie?text="+encodeURIComponent(message);
- if(tg?.openTelegramLink) tg.openTelegramLink(link);
- else window.open(link,"_blank","noopener");
-};
-
-$("saveProfile").onclick = async()=>{
- try{
-  await api("/api/profile",{
-   method:"POST",
-   body:JSON.stringify({country:$("country").value,language:$("language").value})
-  });
-  $("profileMsg").textContent = "Profil mis à jour.";
-  await loadMe();
-  await loadMissions();
- }catch(error){
-  notify(error.message);
- }
-};
-
-$("withdrawBtn").onclick = async()=>{
- const button = $("withdrawBtn");
- try{
-  const points = Number($("withdrawPoints").value);
-  const details = $("payoutDetails").value.trim();
-  if(!Number.isInteger(points) || points<MIN_WITHDRAWAL_POINTS){
-   notify("Le retrait minimum est de 800 points.");
-   return;
-  }
-  if(points>currentPoints){
-   notify("Tu ne disposes pas d'assez de points.");
-   return;
-  }
-  if(!details){
-   notify("Ajoute une référence de demande.");
-   return;
-  }
-  button.disabled = true;
-  button.textContent = "Envoi en cours…";
-  const result = await api("/api/withdrawals",{
-   method:"POST",
-   body:JSON.stringify({
-    points,
-    payout_method:$("payoutMethod").value,
-    payout_details:details
-   })
-  });
-  notify("Demande enregistrée : #"+result.withdrawal_id+". Aucun paiement automatique n'est effectué.");
-  $("withdrawPoints").value = "";
-  $("payoutDetails").value = "";
-  await loadMe();
-  await loadWithdrawals();
- }catch(error){
-  const messages = {
-   invalid_withdrawal:"Vérifie le montant et les informations de retrait. Le minimum est de 800 points.",
-   insufficient_points:"Ton solde est insuffisant pour ce retrait.",
-   withdrawal_already_pending:"Tu as déjà une demande de retrait en attente."
-  };
-  notify(messages[error.message] || error.message);
- }finally{
-  button.disabled = false;
-  button.textContent = "Envoyer la demande";
- }
-};
-
-(async()=>{
- if(!initData){
-  $("missions").innerHTML = '<div class="empty">Cette mini-application doit être ouverte depuis le bot Telegram.</div>';
-  return;
- }
- try{
-  await loadMe();
-  await loadMissions();
- }catch(error){
-  $("missions").innerHTML = '<div class="empty">Connexion impossible : '+error.message+'</div>';
- }
-})();
-</script>
-</body>
-</html>
