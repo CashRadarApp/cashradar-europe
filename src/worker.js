@@ -641,448 +641,138 @@ async function handle(request, env) {
       note: "Mission démarrée. Les points seront crédités uniquement après confirmation authentifiée du partenaire."
     });
   }
-    if (path === "/api/visits" && request.method === "GET") {
-    const user = await env.DB.prepare(
-      "SELECT country,membership FROM users WHERE telegram_id=?"
-    )
-      .bind(userId)
-      .first();
+  if (path === "/api/visits" && request.method === "GET") {
+  const user = await env.DB.prepare(
+    "SELECT country,membership FROM users WHERE telegram_id=?"
+  )
+    .bind(userId)
+    .first();
 
-    const category = url.searchParams.get("category") || "visit";
-    const requestedTier = url.searchParams.get("tier") || "free";
+  const category = url.searchParams.get("category") || "visit";
+  const requestedTier = url.searchParams.get("tier") || "free";
 
-    if (
-      !["visit", "discovery"].includes(category) ||
-      !["free", "vip"].includes(requestedTier)
-    ) {
-      return json({ error: "invalid_category" }, 400);
-    }
-
-    const cap =
-      requestedTier === "vip"
-        ? VIP_DAILY_LIMIT
-        : FREE_DAILY_LIMIT;
-
-    const used =
-      category === "visit"
-        ? await dailyUsage(env, userId, requestedTier)
-        : 0;
-
-    let rows = [];
-
-    if (category === "discovery") {
-      const all = await env.DB.prepare(`
-        SELECT id,title,description,platform,country,tier,points,url,category
-        FROM visit_missions m
-        WHERE active=1
-          AND category='discovery'
-          AND (country=? OR country='ALL')
-          AND (tier='free' OR ?='vip')
-          AND NOT EXISTS (
-            SELECT 1
-            FROM discovery_claims d
-            WHERE d.telegram_id=?
-              AND d.visit_mission_id=m.id
-          )
-        ORDER BY id ASC
-        LIMIT 5
-      `)
-        .bind(user.country, user.membership, userId)
-        .all();
-
-      rows = all.results || [];
-
-    } else if (
-      requestedTier === "vip" &&
-      user.membership !== "vip"
-    ) {
-      rows = [];
-
-    } else {
-      const all = await env.DB.prepare(`
-        SELECT id,title,description,platform,country,tier,points,url,category
-        FROM visit_missions
-        WHERE active=1
-          AND category='visit'
-          AND tier=?
-          AND (country=? OR country='ALL')
-        ORDER BY id ASC
-      `)
-        .bind(requestedTier, user.country)
-        .all();
-
-      const catalogue = all.results || [];
-      const day = Math.floor(Date.now() / 86400000);
-      const offset = catalogue.length ? day % catalogue.length : 0;
-
-      const todaySet = catalogue.length
-        ? catalogue
-            .slice(offset)
-            .concat(catalogue.slice(0, offset))
-            .slice(0, cap)
-        : [];
-
-      const claimed = await env.DB.prepare(`
-        SELECT visit_mission_id
-        FROM visit_claims
-        WHERE telegram_id=?
-          AND started_at>=datetime('now','-24 hours')
-      `)
-        .bind(userId)
-        .all();
-
-      const claimedIds = new Set(
-        (claimed.results || []).map(x => Number(x.visit_mission_id))
-      );
-
-      rows = todaySet
-        .filter(m => !claimedIds.has(Number(m.id)))
-        .slice(0, Math.max(0, cap - used));
-    }
-
-    const now = new Date();
-
-    const nextRefresh = new Date(
-      Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate() + 1
-      )
-    );
-
-    return json({
-      missions: rows,
-      daily_limit: cap,
-      used_today: used,
-      remaining: Math.max(0, cap - used),
-      membership: user.membership,
-      category,
-      next_refresh_at: Math.floor(nextRefresh.getTime() / 1000)
-    });
+  if (
+    !["visit", "discovery"].includes(category) ||
+    !["free", "vip"].includes(requestedTier)
+  ) {
+    return json({ error: "invalid_category" }, 400);
   }
 
-  if (path === "/api/visits/start" && request.method === "POST") {
-    const b = await request.json();
-    const missionId = Number(b.mission_id);
+  const cap =
+    requestedTier === "vip"
+      ? VIP_DAILY_LIMIT
+      : FREE_DAILY_LIMIT;
 
-    const mission = await env.DB.prepare(`
-      SELECT * FROM visit_missions
-      WHERE id=? AND active=1
+  const used =
+    category === "visit"
+      ? await dailyUsage(env, userId, requestedTier)
+      : 0;
+
+  let rows = [];
+
+  if (category === "discovery") {
+    const all = await env.DB.prepare(`
+      SELECT id,title,description,platform,country,tier,points,url,category
+      FROM visit_missions m
+      WHERE active=1
+        AND category='discovery'
+        AND (country=? OR country='ALL')
+        AND (tier='free' OR ?='vip')
+        AND NOT EXISTS (
+          SELECT 1
+          FROM discovery_claims d
+          WHERE d.telegram_id=?
+            AND d.visit_mission_id=m.id
+        )
+      ORDER BY id ASC
+      LIMIT 5
     `)
-      .bind(missionId)
-      .first();
+      .bind(user.country, user.membership, userId)
+      .all();
 
-    if (!mission) return json({ error: "visit_not_found" }, 404);
+    rows = all.results || [];
 
-    const user = await env.DB.prepare(
-      "SELECT country,membership FROM users WHERE telegram_id=?"
-    )
-      .bind(userId)
-      .first();
+  } else if (
+    requestedTier === "vip" &&
+    user.membership !== "vip"
+  ) {
+    rows = [];
 
-    if (mission.country !== "ALL" && mission.country !== user.country) {
-      return json({ error: "country_not_eligible" }, 403);
-    }
+  } else {
+    const all = await env.DB.prepare(`
+      SELECT id,title,description,platform,country,tier,points,url,category
+      FROM visit_missions
+      WHERE active=1
+        AND category='visit'
+        AND tier=?
+        AND (country=? OR country='ALL')
+      ORDER BY id ASC
+    `)
+      .bind(requestedTier, user.country)
+      .all();
 
-    if (mission.tier === "vip" && user.membership !== "vip") {
-      return json({ error: "vip_required" }, 403);
-    }
+    const catalogue = all.results || [];
+    const day = Math.floor(Date.now() / 86400000);
+    const offset = catalogue.length ? day % catalogue.length : 0;
 
-    const isDiscovery = mission.category === "discovery";
+    const todaySet = catalogue.length
+      ? catalogue
+          .slice(offset)
+          .concat(catalogue.slice(0, offset))
+          .slice(0, cap)
+      : [];
 
-    const missionTier =
-      mission.tier === "vip" ? "vip" : "free";
-
-    const cap =
-      missionTier === "vip"
-        ? VIP_DAILY_LIMIT
-        : FREE_DAILY_LIMIT;
-
-    if (
-      !isDiscovery &&
-      await dailyUsage(env, userId, missionTier) >= cap
-    ) {
-      return json({ error: "daily_mission_limit_reached" }, 429);
-    }
-
-    if (isDiscovery) {
-      const done = await env.DB.prepare(`
-        SELECT id
-        FROM discovery_claims
-        WHERE telegram_id=? AND visit_mission_id=?
-      `)
-        .bind(userId, mission.id)
-        .first();
-
-      if (done) {
-        return json({ error: "discovery_already_completed" }, 409);
-      }
-    }
-
-    const existing = await env.DB.prepare(`
-      SELECT id
+    // Missions déjà commencées ou terminées sur les dernières 24 heures.
+    const claims = await env.DB.prepare(`
+      SELECT visit_mission_id,status
       FROM visit_claims
       WHERE telegram_id=?
-        AND visit_mission_id=?
-        AND status='started'
         AND started_at>=datetime('now','-24 hours')
-      ORDER BY id DESC
-      LIMIT 1
-    `)
-      .bind(userId, mission.id)
-      .first();
-
-    if (existing) {
-      return json({
-        ok: true,
-        claim_id: existing.id,
-        partner_url: mission.url,
-        already_started: true
-      });
-    }
-
-    try {
-      const r = await env.DB.prepare(`
-        INSERT INTO visit_claims
-        (telegram_id,visit_mission_id,status)
-        VALUES(?,?,'started')
-      `)
-        .bind(userId, mission.id)
-        .run();
-
-      return json({
-        ok: true,
-        claim_id: r.meta.last_row_id,
-        partner_url: mission.url,
-        credited_points: 0
-      });
-
-    } catch (e) {
-      return json({
-        error: isDiscovery
-          ? "discovery_already_completed"
-          : "visit_already_claimed_today"
-      }, 409);
-    }
-  }
-
-  if (path === "/api/visits/complete" && request.method === "POST") {
-    const b = await request.json();
-    let claim;
-
-    if (b.claim_id) {
-      claim = await env.DB.prepare(`
-        SELECT c.*,m.title,m.points,m.category,m.tier
-        FROM visit_claims c
-        JOIN visit_missions m ON m.id=c.visit_mission_id
-        WHERE c.id=?
-          AND c.telegram_id=?
-          AND c.status='started'
-      `)
-        .bind(Number(b.claim_id), userId)
-        .first();
-
-    } else if (b.mission_id) {
-      claim = await env.DB.prepare(`
-        SELECT c.*,m.title,m.points,m.category,m.tier
-        FROM visit_claims c
-        JOIN visit_missions m ON m.id=c.visit_mission_id
-        WHERE c.visit_mission_id=?
-          AND c.telegram_id=?
-          AND c.status='started'
-          AND c.started_at>=datetime('now','-24 hours')
-        ORDER BY c.id DESC
-        LIMIT 1
-      `)
-        .bind(Number(b.mission_id), userId)
-        .first();
-    }
-
-    if (!claim) {
-      return json({ error: "visit_claim_not_found" }, 404);
-    }
-
-    const elapsed =
-      Date.now() -
-      new Date(String(claim.started_at).replace(" ", "T") + "Z").getTime();
-
-    if (!Number.isFinite(elapsed) || elapsed < 5000) {
-      return json({ error: "return_too_fast" }, 400);
-    }
-
-    const isDiscovery = claim.category === "discovery";
-
-    const eventId =
-      `${isDiscovery ? "DISCOVERY" : "VISIT"}-${userId}-${claim.id}`;
-
-    try {
-      const statements = [
-        env.DB.prepare(`
-          UPDATE visit_claims
-          SET status='completed',
-              completed_at=CURRENT_TIMESTAMP,
-              event_id=?
-          WHERE id=?
-            AND telegram_id=?
-            AND status='started'
-        `).bind(eventId, claim.id, userId)
-      ];
-
-      if (isDiscovery) {
-        statements.push(
-          env.DB.prepare(`
-            INSERT INTO discovery_claims
-            (telegram_id,visit_mission_id,event_id)
-            VALUES(?,?,?)
-          `).bind(userId, claim.visit_mission_id, eventId)
-        );
-      }
-
-      statements.push(
-        env.DB.prepare(`
-          INSERT INTO points_ledger
-          (telegram_id,mission_id,event_id,points,description)
-          VALUES(?,NULL,?,1,?)
-        `).bind(
-          userId,
-          eventId,
-          `${isDiscovery ? "Découverte" : "Mission quotidienne"} : ${claim.title}`
-        )
-      );
-
-      await env.DB.batch(statements);
-
-    } catch (e) {
-      return json({
-        error: isDiscovery
-          ? "discovery_already_completed"
-          : "visit_already_completed"
-      }, 409);
-    }
-
-    const total = await balance(env, userId);
-
-    return json({
-      ok: true,
-      credited_points: 1,
-      total_points: total,
-      equivalent_euros: (total * EUROS_PER_POINT).toFixed(2)
-    });
-  }
-
-  if (path === "/api/withdrawals" && request.method === "POST") {
-    const b = await request.json();
-
-    if (
-      !["paypal_demo", "bank_demo"].includes(b.payout_method) ||
-      typeof b.demo_reference !== "string" ||
-      b.demo_reference.trim().length < 3 ||
-      b.demo_reference.trim().length > 80
-    ) {
-      return json({ error: "withdrawal_reference_required" }, 400);
-    }
-
-    const points = await balance(env, userId);
-
-    const pending = await env.DB.prepare(`
-      SELECT COALESCE(SUM(points),0) AS points
-      FROM demo_withdrawals
-      WHERE telegram_id=? AND status='pending'
     `)
       .bind(userId)
-      .first();
+      .all();
 
-    const available = points - Number(pending?.points || 0);
+    const completedIds = new Set(
+      (claims.results || [])
+        .filter(x => x.status === "completed")
+        .map(x => Number(x.visit_mission_id))
+    );
 
-    if (
-      !Number.isInteger(b.points) ||
-      b.points < DEMO_WITHDRAWAL_MIN_POINTS ||
-      b.points > available
-    ) {
-      return json({
-        error: "minimum_800_points_or_insufficient_balance"
-      }, 400);
-    }
+    const startedIds = new Set(
+      (claims.results || [])
+        .filter(x => x.status === "started")
+        .map(x => Number(x.visit_mission_id))
+    );
 
-    const r = await env.DB.prepare(`
-      INSERT INTO demo_withdrawals
-      (telegram_id,points,payout_method,demo_reference)
-      VALUES(?,?,?,?)
-    `)
-      .bind(
-        userId,
-        b.points,
-        b.payout_method,
-        b.demo_reference.trim()
+    rows = todaySet
+      .filter(m => !completedIds.has(Number(m.id)))
+      .filter((m, index) =>
+        startedIds.has(Number(m.id)) ||
+        index < Math.max(0, cap - used) + startedIds.size
       )
-      .run();
-
-    return json({
-      ok: true,
-      withdrawal_id: r.meta.last_row_id,
-      status: "demo_pending",
-      note: "Aucun paiement réel n'est effectué."
-    });
+      .map(m => ({
+        ...m,
+        status: startedIds.has(Number(m.id)) ? "started" : "todo"
+      }));
   }
 
-  if (path === "/api/withdrawals" && request.method === "GET") {
-    const rows = await env.DB.prepare(`
-      SELECT id,points,status,created_at
-      FROM demo_withdrawals
-      WHERE telegram_id=?
-      ORDER BY id DESC
-    `)
-      .bind(userId)
-      .all();
+  const now = new Date();
 
-    return json(rows.results || []);
-  }
+  const nextRefresh = new Date(
+    Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1
+    )
+  );
 
-  if (path === "/api/ledger" && request.method === "GET") {
-    const rows = await env.DB.prepare(`
-      SELECT points,description,created_at
-      FROM points_ledger
-      WHERE telegram_id=?
-      ORDER BY id DESC
-      LIMIT 100
-    `)
-      .bind(userId)
-      .all();
-
-    return json(rows.results || []);
-  }
-
-  return json({ error: "not_found" }, 404);
+  return json({
+    missions: rows,
+    daily_limit: cap,
+    used_today: used,
+    remaining: Math.max(0, cap - used),
+    membership: user.membership,
+    category,
+    next_refresh_at: Math.floor(nextRefresh.getTime() / 1000)
+  });
 }
-
-export default {
-  async fetch(request, env) {
-    try {
-      const url = new URL(request.url);
-
-      if (url.pathname.startsWith("/api/")) {
-        return cors(await handle(request, env));
-      }
-
-      if (!env.ASSETS || typeof env.ASSETS.fetch !== "function") {
-        return new Response(
-          "CashRadar Europe: le binding Assets n'est pas configuré.",
-          {
-            status: 500,
-            headers: {
-              "content-type": "text/plain; charset=utf-8"
-            }
-          }
-        );
-      }
-
-      return env.ASSETS.fetch(request);
-
-    } catch (e) {
-      return cors(json({
-        error: "server_error",
-        detail: e.message
-      }, 500));
-    }
-  }
-};
