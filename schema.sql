@@ -70,3 +70,67 @@ CREATE TABLE IF NOT EXISTS withdrawals (
 CREATE INDEX IF NOT EXISTS idx_missions_country_active ON missions(country, active);
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON points_ledger(telegram_id);
 CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawals(status);
+
+-- Tables complémentaires CashRadar Europe
+
+CREATE TABLE IF NOT EXISTS mission_daily_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  telegram_id TEXT NOT NULL,
+  mission_id INTEGER NOT NULL,
+  window_start TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(telegram_id, mission_id),
+  FOREIGN KEY(telegram_id) REFERENCES users(telegram_id),
+  FOREIGN KEY(mission_id) REFERENCES missions(id)
+);
+
+CREATE TABLE IF NOT EXISTS visit_missions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  country TEXT NOT NULL DEFAULT 'ALL'
+    CHECK(country IN ('FR','BE','ES','DE','ALL')),
+  tier TEXT NOT NULL DEFAULT 'free'
+    CHECK(tier IN ('free','vip')),
+  points INTEGER NOT NULL DEFAULT 1 CHECK(points > 0),
+  url TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'visit'
+    CHECK(category IN ('visit','discovery')),
+  active INTEGER NOT NULL DEFAULT 1
+    CHECK(active IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS visit_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  telegram_id TEXT NOT NULL,
+  visit_mission_id INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'started'
+    CHECK(status IN ('started','completed')),
+  started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  completed_at TEXT,
+  claim_day TEXT NOT NULL DEFAULT (date('now')),
+  event_id TEXT UNIQUE,
+  UNIQUE(telegram_id, visit_mission_id, claim_day),
+  FOREIGN KEY(telegram_id) REFERENCES users(telegram_id),
+  FOREIGN KEY(visit_mission_id) REFERENCES visit_missions(id)
+);
+
+CREATE TABLE IF NOT EXISTS discovery_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  telegram_id TEXT NOT NULL,
+  visit_mission_id INTEGER NOT NULL,
+  claimed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(telegram_id, visit_mission_id),
+  FOREIGN KEY(telegram_id) REFERENCES users(telegram_id),
+  FOREIGN KEY(visit_mission_id) REFERENCES visit_missions(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mission_daily_user
+ON mission_daily_claims(telegram_id, window_start);
+
+CREATE INDEX IF NOT EXISTS idx_visit_claims_user
+ON visit_claims(telegram_id, started_at);
+
+CREATE INDEX IF NOT EXISTS idx_visit_missions_active
+ON visit_missions(active, category, country, tier);
