@@ -1,4 +1,3 @@
-
 const EUROS_PER_POINT = 2.50;
 const FREE_DAILY_LIMIT = 15;
 const VIP_DAILY_LIMIT = 41;
@@ -25,7 +24,6 @@ function cors(response) {
     "access-control-allow-headers",
     "content-type,authorization,x-admin-secret,x-partner-signature"
   );
-
   return new Response(response.body, {
     status: response.status,
     headers
@@ -46,13 +44,11 @@ async function hmacHex(secret, message) {
     false,
     ["sign"]
   );
-
   const signature = await crypto.subtle.sign(
     "HMAC",
     key,
     new TextEncoder().encode(message)
   );
-
   return hex(signature);
 }
 
@@ -61,16 +57,12 @@ function safeEqual(a, b) {
     typeof a !== "string" ||
     typeof b !== "string" ||
     a.length !== b.length
-  ) {
-    return false;
-  }
+  ) return false;
 
   let result = 0;
-
   for (let i = 0; i < a.length; i++) {
     result |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
-
   return result === 0;
 }
 
@@ -86,10 +78,7 @@ async function telegramUser(request, env) {
 
   const params = new URLSearchParams(initData);
   const receivedHash = params.get("hash");
-
-  if (!receivedHash) {
-    throw new Error("telegram_auth_invalid");
-  }
+  if (!receivedHash) throw new Error("telegram_auth_invalid");
 
   params.delete("hash");
 
@@ -133,26 +122,18 @@ async function telegramUser(request, env) {
   }
 
   const authDate = Number(params.get("auth_date") || 0);
-
-  if (
-    !authDate ||
-    Math.abs(Date.now() / 1000 - authDate) > 86400
-  ) {
+  if (!authDate || Math.abs(Date.now() / 1000 - authDate) > 86400) {
     throw new Error("telegram_auth_expired");
   }
 
   let user;
-
   try {
     user = JSON.parse(params.get("user") || "{}");
   } catch {
     throw new Error("telegram_user_invalid");
   }
 
-  if (!user.id) {
-    throw new Error("telegram_user_invalid");
-  }
-
+  if (!user.id) throw new Error("telegram_user_invalid");
   return user;
 }
 
@@ -167,13 +148,11 @@ async function requireUser(request, env) {
       username=excluded.username,
       first_name=excluded.first_name,
       updated_at=CURRENT_TIMESTAMP
-  `)
-    .bind(
-      telegramId,
-      telegram.username || null,
-      telegram.first_name || null
-    )
-    .run();
+  `).bind(
+    telegramId,
+    telegram.username || null,
+    telegram.first_name || null
+  ).run();
 
   return telegramId;
 }
@@ -184,20 +163,16 @@ async function balance(env, telegramId) {
       COALESCE(
         (SELECT SUM(points)
          FROM points_ledger
-         WHERE telegram_id=?),
-        0
+         WHERE telegram_id=?), 0
       )
       -
       COALESCE(
         (SELECT SUM(points)
          FROM withdrawals
          WHERE telegram_id=?
-           AND status IN ('pending','approved','paid')),
-        0
+           AND status IN ('pending','approved','paid')), 0
       ) AS points
-  `)
-    .bind(telegramId, telegramId)
-    .first();
+  `).bind(telegramId, telegramId).first();
 
   return Number(row?.points || 0);
 }
@@ -214,8 +189,7 @@ function isAdmin(request, env) {
 
 function validHttpsUrl(value) {
   try {
-    const parsed = new URL(String(value || ""));
-    return parsed.protocol === "https:";
+    return new URL(String(value || "")).protocol === "https:";
   } catch {
     return false;
   }
@@ -233,9 +207,7 @@ async function dailyUsage(env, telegramId, tier = null) {
       WHERE c.telegram_id=?
         AND c.window_start >= datetime('now','-24 hours')
         AND m.tier=?
-    `)
-      .bind(telegramId, tier)
-      .first();
+    `).bind(telegramId, tier).first();
 
     visitRows = await env.DB.prepare(`
       SELECT COUNT(*) AS n
@@ -245,18 +217,14 @@ async function dailyUsage(env, telegramId, tier = null) {
         AND c.started_at >= datetime('now','-24 hours')
         AND m.category='visit'
         AND m.tier=?
-    `)
-      .bind(telegramId, tier)
-      .first();
+    `).bind(telegramId, tier).first();
   } else {
     missionRows = await env.DB.prepare(`
       SELECT COUNT(*) AS n
       FROM mission_daily_claims
       WHERE telegram_id=?
         AND window_start >= datetime('now','-24 hours')
-    `)
-      .bind(telegramId)
-      .first();
+    `).bind(telegramId).first();
 
     visitRows = await env.DB.prepare(`
       SELECT COUNT(*) AS n
@@ -265,13 +233,24 @@ async function dailyUsage(env, telegramId, tier = null) {
       WHERE c.telegram_id=?
         AND c.started_at >= datetime('now','-24 hours')
         AND m.category='visit'
-    `)
-      .bind(telegramId)
-      .first();
+    `).bind(telegramId).first();
+  }
+
+  let quizRows = { n: 0 };
+
+  if (tier === "vip" || tier === null) {
+    quizRows = await env.DB.prepare(`
+      SELECT COUNT(*) AS n
+      FROM vip_quiz_claims
+      WHERE telegram_id=?
+        AND completed_at >= datetime('now','-24 hours')
+        AND status='completed'
+    `).bind(telegramId).first();
   }
 
   return Number(missionRows?.n || 0) +
-    Number(visitRows?.n || 0);
+    Number(visitRows?.n || 0) +
+    Number(quizRows?.n || 0);
 }
 
 async function getUser(env, telegramId) {
@@ -280,9 +259,7 @@ async function getUser(env, telegramId) {
            language, country, membership, created_at
     FROM users
     WHERE telegram_id=?
-  `)
-    .bind(telegramId)
-    .first();
+  `).bind(telegramId).first();
 }
 
 async function handle(request, env) {
@@ -302,7 +279,6 @@ async function handle(request, env) {
     });
   }
 
-  // Confirmation sécurisée envoyée par un partenaire externe.
   if (path === "/api/partner/complete" && method === "POST") {
     const raw = await request.text();
     const signature =
@@ -319,7 +295,6 @@ async function handle(request, env) {
     }
 
     let body;
-
     try {
       body = JSON.parse(raw);
     } catch {
@@ -339,9 +314,7 @@ async function handle(request, env) {
       SELECT *
       FROM missions
       WHERE id=? AND active=1
-    `)
-      .bind(Number(body.mission_id))
-      .first();
+    `).bind(Number(body.mission_id)).first();
 
     if (
       !mission ||
@@ -359,17 +332,12 @@ async function handle(request, env) {
       WHERE telegram_id=?
         AND mission_id=?
         AND status='started'
-    `)
-      .bind(telegramId, mission.id)
-      .first();
+    `).bind(telegramId, mission.id).first();
 
-    if (!start) {
-      return json({ error: "mission_not_started" }, 409);
-    }
+    if (!start) return json({ error: "mission_not_started" }, 409);
 
     if (
-      Number(mission.awarded_points) +
-      Number(mission.points) >
+      Number(mission.awarded_points) + Number(mission.points) >
       Number(mission.budget_points)
     ) {
       return json({ error: "mission_budget_exhausted" }, 409);
@@ -378,8 +346,7 @@ async function handle(request, env) {
     try {
       await env.DB.batch([
         env.DB.prepare(`
-          INSERT INTO partner_events(event_id)
-          VALUES(?)
+          INSERT INTO partner_events(event_id) VALUES(?)
         `).bind(String(body.event_id)),
 
         env.DB.prepare(`
@@ -396,11 +363,8 @@ async function handle(request, env) {
 
         env.DB.prepare(`
           UPDATE mission_starts
-          SET status='completed',
-              completed_at=CURRENT_TIMESTAMP
-          WHERE telegram_id=?
-            AND mission_id=?
-            AND status='started'
+          SET status='completed', completed_at=CURRENT_TIMESTAMP
+          WHERE telegram_id=? AND mission_id=? AND status='started'
         `).bind(telegramId, mission.id),
 
         env.DB.prepare(`
@@ -410,9 +374,7 @@ async function handle(request, env) {
         `).bind(mission.points, mission.id)
       ]);
     } catch {
-      return json({
-        error: "duplicate_or_database_error"
-      }, 409);
+      return json({ error: "duplicate_or_database_error" }, 409);
     }
 
     return json({
@@ -421,7 +383,6 @@ async function handle(request, env) {
     });
   }
 
-  // Routes réservées à l'administration.
   if (path.startsWith("/api/admin/")) {
     if (!isAdmin(request, env)) {
       return json({ error: "admin_unauthorized" }, 401);
@@ -429,17 +390,13 @@ async function handle(request, env) {
 
     if (path === "/api/admin/missions" && method === "GET") {
       const rows = await env.DB.prepare(`
-        SELECT *
-        FROM missions
-        ORDER BY id DESC
+        SELECT * FROM missions ORDER BY id DESC
       `).all();
-
       return json(rows.results || []);
     }
 
     if (path === "/api/admin/missions" && method === "POST") {
       let body;
-
       try {
         body = await request.json();
       } catch {
@@ -461,54 +418,37 @@ async function handle(request, env) {
         Number.isInteger(body.budget_points) &&
         body.budget_points >= body.points;
 
-      if (!valid) {
-        return json({ error: "invalid_mission_fields" }, 400);
-      }
+      if (!valid) return json({ error: "invalid_mission_fields" }, 400);
 
       const result = await env.DB.prepare(`
         INSERT INTO missions
           (title, description, country, tier, points, partner,
            url, budget_points, verification, active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'partner_webhook', ?)
-      `)
-        .bind(
-          body.title.trim(),
-          body.description.trim(),
-          body.country,
-          body.tier,
-          body.points,
-          body.partner.trim(),
-          body.url,
-          body.budget_points,
-          body.active === true ? 1 : 0
-        )
-        .run();
+      `).bind(
+        body.title.trim(),
+        body.description.trim(),
+        body.country,
+        body.tier,
+        body.points,
+        body.partner.trim(),
+        body.url,
+        body.budget_points,
+        body.active === true ? 1 : 0
+      ).run();
 
-      return json({
-        ok: true,
-        id: result.meta.last_row_id
-      });
+      return json({ ok: true, id: result.meta.last_row_id });
     }
 
-    if (
-      path === "/api/admin/visit-missions" &&
-      method === "GET"
-    ) {
+    if (path === "/api/admin/visit-missions" && method === "GET") {
       const rows = await env.DB.prepare(`
-        SELECT *
-        FROM visit_missions
-        ORDER BY id DESC
+        SELECT * FROM visit_missions ORDER BY id DESC
       `).all();
-
       return json(rows.results || []);
     }
 
-    if (
-      path === "/api/admin/visit-missions" &&
-      method === "POST"
-    ) {
+    if (path === "/api/admin/visit-missions" && method === "POST") {
       let body;
-
       try {
         body = await request.json();
       } catch {
@@ -530,14 +470,9 @@ async function handle(request, env) {
         validHttpsUrl(body.url) &&
         ["visit", "discovery"].includes(category);
 
-      if (!valid) {
-        return json({
-          error: "invalid_visit_mission_fields"
-        }, 400);
-      }
+      if (!valid) return json({ error: "invalid_visit_mission_fields" }, 400);
 
       const points = Number(body.points || 1);
-
       if (!Number.isInteger(points) || points < 1) {
         return json({ error: "invalid_points" }, 400);
       }
@@ -547,19 +482,17 @@ async function handle(request, env) {
           (title, description, platform, country, tier,
            points, url, category, active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-        .bind(
-          body.title.trim(),
-          body.description.trim(),
-          body.platform,
-          country,
-          tier,
-          points,
-          body.url,
-          category,
-          body.active === false ? 0 : 1
-        )
-        .run();
+      `).bind(
+        body.title.trim(),
+        body.description.trim(),
+        body.platform,
+        country,
+        tier,
+        points,
+        body.url,
+        category,
+        body.active === false ? 0 : 1
+      ).run();
 
       return json({
         ok: true,
@@ -574,7 +507,6 @@ async function handle(request, env) {
 
     if (visitActive && method === "POST") {
       let body;
-
       try {
         body = await request.json();
       } catch {
@@ -586,12 +518,8 @@ async function handle(request, env) {
       }
 
       const result = await env.DB.prepare(`
-        UPDATE visit_missions
-        SET active=?
-        WHERE id=?
-      `)
-        .bind(body.active ? 1 : 0, Number(visitActive[1]))
-        .run();
+        UPDATE visit_missions SET active=? WHERE id=?
+      `).bind(body.active ? 1 : 0, Number(visitActive[1])).run();
 
       return json({
         ok: true,
@@ -599,17 +527,10 @@ async function handle(request, env) {
       });
     }
 
-    if (
-      path === "/api/admin/withdrawals" &&
-      method === "GET"
-    ) {
+    if (path === "/api/admin/withdrawals" && method === "GET") {
       const rows = await env.DB.prepare(`
-        SELECT *
-        FROM withdrawals
-        ORDER BY id DESC
-        LIMIT 200
+        SELECT * FROM withdrawals ORDER BY id DESC LIMIT 200
       `).all();
-
       return json(rows.results || []);
     }
 
@@ -619,7 +540,6 @@ async function handle(request, env) {
 
     if (withdrawalStatus && method === "POST") {
       let body;
-
       try {
         body = await request.json();
       } catch {
@@ -631,12 +551,8 @@ async function handle(request, env) {
       }
 
       const result = await env.DB.prepare(`
-        UPDATE withdrawals
-        SET status=?
-        WHERE id=?
-      `)
-        .bind(body.status, Number(withdrawalStatus[1]))
-        .run();
+        UPDATE withdrawals SET status=? WHERE id=?
+      `).bind(body.status, Number(withdrawalStatus[1])).run();
 
       return json({
         ok: true,
@@ -648,9 +564,7 @@ async function handle(request, env) {
     return json({ error: "admin_route_not_found" }, 404);
   }
 
-  // Toutes les routes suivantes nécessitent une connexion Telegram.
   let userId;
-
   try {
     userId = await requireUser(request, env);
   } catch (error) {
@@ -662,7 +576,6 @@ async function handle(request, env) {
   if (path === "/api/me" && method === "GET") {
     const user = await getUser(env, userId);
     const points = await balance(env, userId);
-
     return json({
       user,
       points,
@@ -673,37 +586,27 @@ async function handle(request, env) {
 
   if (path === "/api/profile" && method === "POST") {
     let body;
-
     try {
       body = await request.json();
     } catch {
       return json({ error: "invalid_json" }, 400);
     }
 
-    if (
-      !COUNTRIES.has(body.country) ||
-      !LANGUAGES.has(body.language)
-    ) {
+    if (!COUNTRIES.has(body.country) || !LANGUAGES.has(body.language)) {
       return json({ error: "invalid_profile" }, 400);
     }
 
     await env.DB.prepare(`
       UPDATE users
-      SET country=?,
-          language=?,
-          updated_at=CURRENT_TIMESTAMP
+      SET country=?, language=?, updated_at=CURRENT_TIMESTAMP
       WHERE telegram_id=?
-    `)
-      .bind(body.country, body.language, userId)
-      .run();
+    `).bind(body.country, body.language, userId).run();
 
     return json({ ok: true });
   }
 
-  // Missions partenaires avec validation externe.
   if (path === "/api/missions" && method === "GET") {
     const user = await getUser(env, userId);
-
     const cap = user.membership === "vip"
       ? VIP_DAILY_LIMIT
       : FREE_DAILY_LIMIT;
@@ -713,9 +616,7 @@ async function handle(request, env) {
       FROM mission_daily_claims
       WHERE telegram_id=?
         AND window_start >= datetime('now','-24 hours')
-    `)
-      .bind(userId)
-      .first();
+    `).bind(userId).first();
 
     const rows = await env.DB.prepare(`
       SELECT id, title, description, country, tier,
@@ -725,12 +626,9 @@ async function handle(request, env) {
         AND (country=? OR country='ALL')
         AND (tier='free' OR ?='vip')
       ORDER BY id DESC
-    `)
-      .bind(user.country, user.membership)
-      .all();
+    `).bind(user.country, user.membership).all();
 
     const used = Number(usage?.used || 0);
-
     return json({
       missions: rows.results || [],
       daily_limit: cap,
@@ -742,7 +640,6 @@ async function handle(request, env) {
 
   if (path === "/api/missions/start" && method === "POST") {
     let body;
-
     try {
       body = await request.json();
     } catch {
@@ -750,49 +647,33 @@ async function handle(request, env) {
     }
 
     const missionId = Number(body.mission_id);
-
     if (!Number.isInteger(missionId) || missionId < 1) {
       return json({ error: "invalid_mission_id" }, 400);
     }
 
     const mission = await env.DB.prepare(`
-      SELECT *
-      FROM missions
-      WHERE id=? AND active=1
-    `)
-      .bind(missionId)
-      .first();
+      SELECT * FROM missions WHERE id=? AND active=1
+    `).bind(missionId).first();
 
-    if (!mission) {
-      return json({ error: "mission_not_found" }, 404);
-    }
+    if (!mission) return json({ error: "mission_not_found" }, 404);
 
     const user = await getUser(env, userId);
-
     if (
       mission.country !== "ALL" &&
       mission.country !== user.country
-    ) {
-      return json({ error: "country_not_eligible" }, 403);
-    }
+    ) return json({ error: "country_not_eligible" }, 403);
 
-    if (
-      mission.tier === "vip" &&
-      user.membership !== "vip"
-    ) {
+    if (mission.tier === "vip" && user.membership !== "vip") {
       return json({ error: "vip_required" }, 403);
     }
 
     const cap = user.membership === "vip"
       ? VIP_DAILY_LIMIT
       : FREE_DAILY_LIMIT;
-
     const used = await dailyUsage(env, userId);
 
     if (used >= cap) {
-      return json({
-        error: "daily_mission_limit_reached"
-      }, 429);
+      return json({ error: "daily_mission_limit_reached" }, 429);
     }
 
     try {
@@ -801,16 +682,13 @@ async function handle(request, env) {
           INSERT INTO mission_starts (telegram_id, mission_id)
           VALUES (?, ?)
         `).bind(userId, mission.id),
-
         env.DB.prepare(`
           INSERT INTO mission_daily_claims (telegram_id, mission_id)
           VALUES (?, ?)
         `).bind(userId, mission.id)
       ]);
     } catch {
-      return json({
-        error: "mission_already_started_or_claimed"
-      }, 409);
+      return json({ error: "mission_already_started_or_claimed" }, 409);
     }
 
     return json({
@@ -821,10 +699,152 @@ async function handle(request, env) {
     });
   }
 
+  // Quiz VIP : liste des questions.
+  if (path === "/api/quizzes" && method === "GET") {
+    const user = await getUser(env, userId);
+    if (user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    const used = await dailyUsage(env, userId, "vip");
+
+    const result = await env.DB.prepare(`
+      SELECT q.id, q.title, q.question, q.options_json, q.points
+      FROM vip_quizzes q
+      WHERE q.active=1
+        AND NOT EXISTS (
+          SELECT 1
+          FROM vip_quiz_claims c
+          WHERE c.telegram_id=?
+            AND c.quiz_id=q.id
+            AND c.claim_day=date('now')
+        )
+      ORDER BY q.id ASC
+    `).bind(userId).all();
+
+    const quizzes = (result.results || []).map(q => {
+      let options = [];
+      try {
+        options = JSON.parse(q.options_json);
+      } catch {
+        options = [];
+      }
+      return {
+        id: q.id,
+        title: q.title,
+        question: q.question,
+        options,
+        points: Number(q.points || 1)
+      };
+    });
+
+    return json({
+      quizzes,
+      daily_limit: VIP_DAILY_LIMIT,
+      used_today: used,
+      remaining: Math.max(0, VIP_DAILY_LIMIT - used)
+    });
+  }
+
+  // Quiz VIP : réponse et attribution du point.
+  if (path === "/api/quizzes/answer" && method === "POST") {
+    const user = await getUser(env, userId);
+    if (user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const quizId = Number(body.quiz_id);
+    const answer = String(body.answer || "").trim();
+
+    if (!Number.isInteger(quizId) || quizId < 1 || !answer) {
+      return json({ error: "invalid_answer" }, 400);
+    }
+
+    const used = await dailyUsage(env, userId, "vip");
+    if (used >= VIP_DAILY_LIMIT) {
+      return json({ error: "daily_mission_limit_reached" }, 429);
+    }
+
+    const quiz = await env.DB.prepare(`
+      SELECT id, title, correct_answer, points
+      FROM vip_quizzes
+      WHERE id=? AND active=1
+    `).bind(quizId).first();
+
+    if (!quiz) return json({ error: "quiz_not_found" }, 404);
+
+    const alreadyClaimed = await env.DB.prepare(`
+      SELECT id
+      FROM vip_quiz_claims
+      WHERE telegram_id=?
+        AND quiz_id=?
+        AND claim_day=date('now')
+    `).bind(userId, quizId).first();
+
+    if (alreadyClaimed) {
+      return json({ error: "quiz_already_completed" }, 409);
+    }
+
+    if (answer !== String(quiz.correct_answer)) {
+      return json({
+        ok: true,
+        correct: false,
+        message: "Mauvaise réponse. Réessaie."
+      });
+    }
+
+    const eventId =
+      `vip-quiz-${userId}-${quizId}-${new Date().toISOString().slice(0, 10)}`;
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO vip_quiz_claims
+            (telegram_id, quiz_id, selected_answer, status,
+             points_awarded, completed_at)
+          VALUES (?, ?, ?, 'completed', ?, CURRENT_TIMESTAMP)
+        `).bind(
+          userId,
+          quizId,
+          answer,
+          Number(quiz.points || 1)
+        ),
+
+        env.DB.prepare(`
+          INSERT INTO points_ledger
+            (telegram_id, mission_id, event_id, points, description)
+          VALUES (?, NULL, ?, ?, ?)
+        `).bind(
+          userId,
+          eventId,
+          Number(quiz.points || 1),
+          `Quiz VIP : ${quiz.title}`
+        )
+      ]);
+    } catch {
+      return json({
+        error: "quiz_already_completed_or_database_error"
+      }, 409);
+    }
+
+    return json({
+      ok: true,
+      correct: true,
+      credited_points: Number(quiz.points || 1),
+      remaining: Math.max(0, VIP_DAILY_LIMIT - used - 1)
+    });
+  }
+
   // Liste des missions de visite et de découverte.
   if (path === "/api/visits" && method === "GET") {
     const user = await getUser(env, userId);
-
     const category = url.searchParams.get("category") || "visit";
     const requestedTier = url.searchParams.get("tier") || "free";
 
@@ -863,9 +883,7 @@ async function handle(request, env) {
           )
         ORDER BY m.id ASC
         LIMIT 5
-      `)
-        .bind(user.country, user.membership, userId)
-        .all();
+      `).bind(user.country, user.membership, userId).all();
 
       missions = result.results || [];
     } else if (
@@ -884,20 +902,14 @@ async function handle(request, env) {
           AND tier=?
           AND (country=? OR country='ALL')
         ORDER BY id ASC
-      `)
-        .bind(requestedTier, user.country)
-        .all();
+      `).bind(requestedTier, user.country).all();
 
       const catalogue = result.results || [];
       const day = Math.floor(Date.now() / 86400000);
-      const offset = catalogue.length
-        ? day % catalogue.length
-        : 0;
-
+      const offset = catalogue.length ? day % catalogue.length : 0;
       const rotated = catalogue.length
         ? catalogue.slice(offset).concat(catalogue.slice(0, offset))
         : [];
-
       const todaySet = rotated.slice(0, cap);
 
       const claimResult = await env.DB.prepare(`
@@ -905,21 +917,17 @@ async function handle(request, env) {
         FROM visit_claims
         WHERE telegram_id=?
           AND started_at >= datetime('now','-24 hours')
-      `)
-        .bind(userId)
-        .all();
+      `).bind(userId).all();
 
       const claims = claimResult.results || [];
 
       const completedIds = new Set(
-        claims
-          .filter(row => row.status === "completed")
+        claims.filter(row => row.status === "completed")
           .map(row => Number(row.visit_mission_id))
       );
 
       const startedIds = new Set(
-        claims
-          .filter(row => row.status === "started")
+        claims.filter(row => row.status === "started")
           .map(row => Number(row.visit_mission_id))
       );
 
@@ -938,7 +946,6 @@ async function handle(request, env) {
     }
 
     const now = new Date();
-
     const nextRefresh = new Date(Date.UTC(
       now.getUTCFullYear(),
       now.getUTCMonth(),
@@ -959,14 +966,12 @@ async function handle(request, env) {
   // Démarrage d'une mission de visite.
   if (path === "/api/visits/start" && method === "POST") {
     let body;
-
     try {
       body = await request.json();
     } catch {
       return json({ error: "invalid_json" }, 400);
     }
 
-    // Accepte les deux noms pour rester compatible avec l'ancienne interface.
     const missionId = Number(
       body.visit_mission_id ?? body.mission_id
     );
@@ -979,13 +984,9 @@ async function handle(request, env) {
       SELECT *
       FROM visit_missions
       WHERE id=? AND active=1
-    `)
-      .bind(missionId)
-      .first();
+    `).bind(missionId).first();
 
-    if (!mission) {
-      return json({ error: "visit_not_found" }, 404);
-    }
+    if (!mission) return json({ error: "visit_not_found" }, 404);
 
     const user = await getUser(env, userId);
 
@@ -996,10 +997,7 @@ async function handle(request, env) {
       return json({ error: "country_not_eligible" }, 403);
     }
 
-    if (
-      mission.tier === "vip" &&
-      user.membership !== "vip"
-    ) {
+    if (mission.tier === "vip" && user.membership !== "vip") {
       return json({ error: "vip_required" }, 403);
     }
 
@@ -1007,22 +1005,15 @@ async function handle(request, env) {
       return json({ error: "invalid_mission_url" }, 400);
     }
 
-    if (
-      mission.category === "discovery"
-    ) {
+    if (mission.category === "discovery") {
       const alreadyClaimed = await env.DB.prepare(`
         SELECT id
         FROM discovery_claims
-        WHERE telegram_id=?
-          AND visit_mission_id=?
-      `)
-        .bind(userId, missionId)
-        .first();
+        WHERE telegram_id=? AND visit_mission_id=?
+      `).bind(userId, missionId).first();
 
       if (alreadyClaimed) {
-        return json({
-          error: "discovery_already_completed"
-        }, 409);
+        return json({ error: "discovery_already_completed" }, 409);
       }
     }
 
@@ -1034,13 +1025,8 @@ async function handle(request, env) {
       ? VIP_DAILY_LIMIT
       : FREE_DAILY_LIMIT;
 
-    if (
-      mission.category === "visit" &&
-      used >= cap
-    ) {
-      return json({
-        error: "daily_mission_limit_reached"
-      }, 429);
+    if (mission.category === "visit" && used >= cap) {
+      return json({ error: "daily_mission_limit_reached" }, 429);
     }
 
     try {
@@ -1048,13 +1034,9 @@ async function handle(request, env) {
         INSERT INTO visit_claims
           (telegram_id, visit_mission_id, status)
         VALUES (?, ?, 'started')
-      `)
-        .bind(userId, missionId)
-        .run();
+      `).bind(userId, missionId).run();
     } catch {
-      return json({
-        error: "visit_already_claimed_today"
-      }, 409);
+      return json({ error: "visit_already_claimed_today" }, 409);
     }
 
     return json({
@@ -1067,10 +1049,9 @@ async function handle(request, env) {
     });
   }
 
-  // Validation déclarative d'une mission de visite.
+  // Confirmation d'une mission de visite.
   if (path === "/api/visits/complete" && method === "POST") {
     let body;
-
     try {
       body = await request.json();
     } catch {
@@ -1085,31 +1066,18 @@ async function handle(request, env) {
       return json({ error: "invalid_mission_id" }, 400);
     }
 
-    // Recherche la dernière tentative commencée, même si minuit est passé.
     const claim = await env.DB.prepare(`
       SELECT
-        c.id,
-        c.status,
-        c.started_at,
-        c.event_id,
-        m.points,
-        m.title,
-        m.category
+        c.id, c.status, c.started_at, c.event_id,
+        m.points, m.title, m.category
       FROM visit_claims c
-      JOIN visit_missions m
-        ON m.id=c.visit_mission_id
-      WHERE c.telegram_id=?
-        AND c.visit_mission_id=?
+      JOIN visit_missions m ON m.id=c.visit_mission_id
+      WHERE c.telegram_id=? AND c.visit_mission_id=?
       ORDER BY c.id DESC
       LIMIT 1
-    `)
-      .bind(userId, missionId)
-      .first();
+    `).bind(userId, missionId).first();
 
-    if (!claim) {
-      return json({ error: "visit_not_started" }, 404);
-    }
-
+    if (!claim) return json({ error: "visit_not_started" }, 404);
     if (claim.status === "completed") {
       return json({ error: "visit_already_completed" }, 409);
     }
@@ -1117,7 +1085,6 @@ async function handle(request, env) {
     const startedAt = Date.parse(
       String(claim.started_at).replace(" ", "T") + "Z"
     );
-
     const elapsed = (Date.now() - startedAt) / 1000;
 
     if (!Number.isFinite(elapsed)) {
@@ -1140,8 +1107,7 @@ async function handle(request, env) {
           SET status='completed',
               completed_at=CURRENT_TIMESTAMP,
               event_id=?
-          WHERE id=?
-            AND status='started'
+          WHERE id=? AND status='started'
         `).bind(eventId, claim.id),
 
         env.DB.prepare(`
@@ -1151,9 +1117,7 @@ async function handle(request, env) {
           WHERE EXISTS (
             SELECT 1
             FROM visit_claims
-            WHERE id=?
-              AND status='completed'
-              AND event_id=?
+            WHERE id=? AND status='completed' AND event_id=?
           )
         `).bind(
           userId,
@@ -1186,11 +1150,11 @@ async function handle(request, env) {
       euros: (
         Number(claim.points) * EUROS_PER_POINT
       ).toFixed(2),
-      note: "Mission déclarée. Le visionnage, le like ou l'abonnement ne sont pas vérifiés automatiquement."
+      note: "Mission confirmée."
     });
   }
 
-  // Historique des demandes de retrait.
+  // Historique des retraits.
   if (path === "/api/withdrawals" && method === "GET") {
     const rows = await env.DB.prepare(`
       SELECT id, points, payout_method, payout_details,
@@ -1198,9 +1162,7 @@ async function handle(request, env) {
       FROM withdrawals
       WHERE telegram_id=?
       ORDER BY id DESC
-    `)
-      .bind(userId)
-      .all();
+    `).bind(userId).all();
 
     return json({
       withdrawals: rows.results || [],
@@ -1212,7 +1174,6 @@ async function handle(request, env) {
   // Création d'une demande de retrait.
   if (path === "/api/withdrawals" && method === "POST") {
     let body;
-
     try {
       body = await request.json();
     } catch {
@@ -1221,8 +1182,6 @@ async function handle(request, env) {
 
     const points = Number(body.points);
     const method = String(body.payout_method || "").trim();
-
-    // Compatibilité avec l'ancien nom envoyé par la page web.
     const details = String(
       body.payout_details ?? body.demo_reference ?? ""
     ).trim();
@@ -1240,7 +1199,6 @@ async function handle(request, env) {
     }
 
     const currentBalance = await balance(env, userId);
-
     if (points > currentBalance) {
       return json({
         error: "insufficient_points",
@@ -1254,23 +1212,17 @@ async function handle(request, env) {
       WHERE telegram_id=?
         AND status IN ('pending','approved')
       LIMIT 1
-    `)
-      .bind(userId)
-      .first();
+    `).bind(userId).first();
 
     if (pending) {
-      return json({
-        error: "withdrawal_already_pending"
-      }, 409);
+      return json({ error: "withdrawal_already_pending" }, 409);
     }
 
     const result = await env.DB.prepare(`
       INSERT INTO withdrawals
         (telegram_id, points, payout_method, payout_details)
       VALUES (?, ?, ?, ?)
-    `)
-      .bind(userId, points, method, details)
-      .run();
+    `).bind(userId, points, method, details).run();
 
     return json({
       ok: true,
@@ -1288,9 +1240,7 @@ async function handle(request, env) {
       WHERE telegram_id=?
       ORDER BY id DESC
       LIMIT 200
-    `)
-      .bind(userId)
-      .all();
+    `).bind(userId).all();
 
     return json({
       entries: rows.results || [],
