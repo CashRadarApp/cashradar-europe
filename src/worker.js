@@ -244,14 +244,7 @@ async function dailyUsage(env, telegramId, tier = null) {
     `).bind(telegramId).first();
   }
 
-  let quizRows = { n: 0 };
-
-  if (tier === "vip" || tier === null) {
-    quizRows = await env.DB.prepare(`
-      SELECT COUNT(*) AS n
-      FROM vip_quiz_claims
-      WHERE telegram_id=?
-        AND completed_at >= datetime('now','-24 hours')
+  let quizRows = { n: 0 };eted_at >= datetime('now','-24 hours')
         AND status='completed'
     `).bind(telegramId).first();
   }
@@ -298,49 +291,34 @@ async function getOrCreateReferralCode(env, telegramId) {
   return String(saved.code);
 }
 
-async function rewardReferral(env, referredTelegramId) {
+async function referralEuroBalance(env, telegramId) {
+  const credits = await env.DB.prepare(`
+    SELECT COALESCE(SUM(amount_cents), 0) AS total
+    FROM referral_euro_ledger WHERE telegram_id=?
+  `).bind(telegramId).first();
+  const withdrawals = await env.DB.prepare(`
+    SELECT COALESCE(SUM(amount_cents), 0) AS total
+    FROM referral_withdrawals
+    WHERE telegram_id=? AND status IN ('pending','approved','paid')
+  `).bind(telegramId).first();
+  return Math.max(0, Number(credits?.total || 0) - Number(withdrawals?.total || 0));
+}
+
+async function creditReferralCommission(env, referredTelegramId, eventId, earnedPoints) {
   const referral = await env.DB.prepare(`
-    SELECT id, referrer_telegram_id, referred_telegram_id
-    FROM referrals
-    WHERE referred_telegram_id=? AND rewarded_at IS NULL
-    LIMIT 1
+    SELECT referrer_telegram_id FROM referrals
+    WHERE referred_telegram_id=? LIMIT 1
   `).bind(referredTelegramId).first();
-
-  if (!referral) return false;
-
-  const reward = 10;
-
-  await env.DB.batch([
-    env.DB.prepare(`
-      INSERT OR IGNORE INTO points_ledger
-        (telegram_id, mission_id, event_id, points, description)
-      VALUES (?, NULL, ?, ?, ?)
-    `).bind(
-      referral.referrer_telegram_id,
-      `referral-${referral.id}-referrer`,
-      reward,
-      "Bonus de parrainage"
-    ),
-
-    env.DB.prepare(`
-      INSERT OR IGNORE INTO points_ledger
-        (telegram_id, mission_id, event_id, points, description)
-      VALUES (?, NULL, ?, ?, ?)
-    `).bind(
-      referral.referred_telegram_id,
-      `referral-${referral.id}-referred`,
-      reward,
-      "Bonus de bienvenue par parrainage"
-    ),
-
-    env.DB.prepare(`
-      UPDATE referrals
-      SET rewarded_at=CURRENT_TIMESTAMP
-      WHERE id=? AND rewarded_at IS NULL
-    `).bind(referral.id)
-  ]);
-
-  return true;
+  if (!referral) return 0;
+  const cents = Math.round(Number(earnedPoints) * EUROS_PER_POINT * 10);
+  if (cents <= 0) return 0;
+  await env.DB.prepare(`
+    INSERT OR IGNORE INTO referral_euro_ledger
+      (telegram_id, event_id, amount_cents, description)
+    VALUES (?, ?, ?, ?)
+  `).bind(referral.referrer_telegram_id, `commission-${eventId}`, cents,
+    "Commission de parrainage (10 %)").run();
+  return cents;
 }
 
 // =========================================================
@@ -461,6 +439,8 @@ async function handle(request, env) {
     } catch {
       return json({ error: "duplicate_or_database_error" }, 409);
     }
+
+    await creditReferralCommission(env, telegramId, String(body.event_id), Number(mission.points));
 
     return json({
       ok: true,
@@ -678,11 +658,9 @@ async function handle(request, env) {
       code,
       total_referrals: Number(counts?.total_referrals || 0),
       rewarded_referrals: Number(counts?.rewarded_referrals || 0),
-      reward_each: 10
-    });
-  }
-
-  if (path === "/api/referral/apply" && method === "POST") {
+      reward_each_euros: 50,
+      referral_euros: (await referralEuroBalance(env, userId) / 100).toFixed(2)
+    });  if (path === "/api/referral/apply" && method === "POST") {
     let body;
     try {
       body = await request.json();
@@ -716,29 +694,53 @@ async function handle(request, env) {
       return json({ error: "referral_already_applied" }, 409);
     }
 
+    let referralId;
     try {
-      await env.DB.prepare(`
+      const inserted = await env.DB.prepare(`
         INSERT INTO referrals
           (referrer_telegram_id, referred_telegram_id, referral_code)
         VALUES (?, ?, ?)
       `).bind(String(owner.telegram_id), userId, code).run();
+      referralId = inserted.meta.last_row_id;
     } catch {
       return json({ error: "referral_already_applied" }, 409);
     }
 
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT OR IGNORE INTO referral_euro_ledger
+          (telegram_id, event_id, amount_cents, description)
+        VALUES (?, ?, 5000, ?)
+      `).bind(String(owner.telegram_id), `referral-${referralId}-referrer-welcome`, "Bonus de bienvenue parrainage"),
+      env.DB.prepare(`
+        INSERT OR IGNORE INTO referral_euro_ledger
+          (telegram_id, event_id, amount_cents, description)
+        VALUES (?, ?, 5000, ?)
+      `).bind(userId, `referral-${referralId}-referred-welcome`, "Bonus de bienvenue filleul"),
+      env.DB.prepare(`
+        UPDATE referrals SET rewarded_at=CURRENT_TIMESTAMP WHERE id=?
+      `).bind(referralId)
+    ]);
+
     return json({
       ok: true,
-      message: "Code de parrainage enregistré. Les 10 points seront crédités à chacun après ta première mission."
+      referrer_bonus_euros: "50.00",
+      referred_bonus_euros: "50.00",
+      message: "Code activé. 50 € ont été crédités à chacun."
     });
   }
 
   if (path === "/api/me" && method === "GET") {
     const user = await getUser(env, userId);
     const points = await balance(env, userId);
+    const pointsEuros = points * EUROS_PER_POINT;
+    const referralEuros = await referralEuroBalance(env, userId);
     return json({
       user,
       points,
-      euros: (points * EUROS_PER_POINT).toFixed(2),
+      points_euros: pointsEuros.toFixed(2),
+      referral_euros: (referralEuros / 100).toFixed(2),
+      euros: (pointsEuros + referralEuros / 100).toFixed(2),
       euros_per_point: EUROS_PER_POINT
     });
   }
@@ -858,7 +860,7 @@ async function handle(request, env) {
     let body;
     try {
       body = await request.json();
-    } catch {
+    }} catch {
       return json({ error: "invalid_json" }, 400);
     }
 
@@ -1048,6 +1050,8 @@ async function handle(request, env) {
       }, 409);
     }
 
+    await creditReferralCommission(env, userId, eventId, Number(quiz.points || 1));
+
     return json({
       ok: true,
       correct: true,
@@ -1074,9 +1078,7 @@ async function handle(request, env) {
 
     const used = category === "visit"
       ? await dailyUsage(env, userId, requestedTier)
-      : 0;
-
-    let missions = [];
+      : 0;    let missions = [];
 
     if (category === "discovery") {
       const result = await env.DB.prepare(`
@@ -1355,8 +1357,8 @@ async function handle(request, env) {
       }, 409);
     }
 
-    // Déclenche le bonus de parrainage après la première mission terminée.
-    await rewardReferral(env, userId);
+    // Commission de 10 % versée au parrain sur chaque mission terminée.
+    await creditReferralCommission(env, userId, eventId, Number(claim.points));
 
     return json({
       ok: true,
@@ -1365,6 +1367,61 @@ async function handle(request, env) {
         Number(claim.points) * EUROS_PER_POINT
       ).toFixed(2),
       note: "Mission confirmée."
+    });
+  }
+
+  if (path === "/api/referral-withdrawals" && method === "GET") {
+    const rows = await env.DB.prepare(`
+      SELECT id, amount_cents, payout_method, payout_details, status, created_at
+      FROM referral_withdrawals WHERE telegram_id=? ORDER BY id DESC
+    `).bind(userId).all();
+    return json({
+      withdrawals: rows.results || [],
+      balance_euros: (await referralEuroBalance(env, userId) / 100).toFixed(2)
+    });
+  }
+
+  if (path === "/api/referral-withdrawals" && method === "POST") {
+    let body;
+    try { body = await request.json(); }
+    catch { return json({ error: "invalid_json" }, 400); }
+
+    const amount = Number(body.amount_euros);
+    const amountCents = Math.round(amount * 100);
+    const payoutMethod = String(body.payout_method || "").trim();
+    const details = String(body.payout_details || "").trim();
+
+    if (!Number.isFinite(amount) || amountCents <= 0 ||
+        Math.abs(amount * 100 - amountCents) > 0.000001 ||
+        !payoutMethod || !details) {
+      return json({ error: "invalid_referral_withdrawal" }, 400);
+    }
+
+    const available = await referralEuroBalance(env, userId);
+    if (amountCents > available) {
+      return json({
+        error: "insufficient_referral_euros",
+        available_euros: (available / 100).toFixed(2)
+      }, 400);
+    }
+
+    const pending = await env.DB.prepare(`
+      SELECT id FROM referral_withdrawals
+      WHERE telegram_id=? AND status IN ('pending','approved') LIMIT 1
+    `).bind(userId).first();
+    if (pending) return json({ error: "referral_withdrawal_already_pending" }, 409);
+
+    const result = await env.DB.prepare(`
+      INSERT INTO referral_withdrawals
+        (telegram_id, amount_cents, payout_method, payout_details)
+      VALUES (?, ?, ?, ?)
+    `).bind(userId, amountCents, payoutMethod, details).run();
+
+    return json({
+      ok: true,
+      withdrawal_id: result.meta.last_row_id,
+      status: "pending",
+      note: "Demande enregistrée. Aucun paiement automatique n'est effectué."
     });
   }
 
