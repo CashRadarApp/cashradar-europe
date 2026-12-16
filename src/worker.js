@@ -270,6 +270,83 @@ async function getUser(env, telegramId) {
   `).bind(telegramId).first();
 }
 
+// =========================================================
+// PARRAINAGE
+// =========================================================
+
+async function getOrCreateReferralCode(env, telegramId) {
+  const existing = await env.DB.prepare(`
+    SELECT code FROM referral_codes WHERE telegram_id=?
+  `).bind(telegramId).first();
+
+  if (existing?.code) return String(existing.code);
+
+  const code = crypto.randomUUID()
+    .replaceAll("-", "")
+    .slice(0, 12)
+    .toUpperCase();
+
+  await env.DB.prepare(`
+    INSERT OR IGNORE INTO referral_codes (telegram_id, code)
+    VALUES (?, ?)
+  `).bind(telegramId, code).run();
+
+  const saved = await env.DB.prepare(`
+    SELECT code FROM referral_codes WHERE telegram_id=?
+  `).bind(telegramId).first();
+
+  return String(saved.code);
+}
+
+async function rewardReferral(env, referredTelegramId) {
+  const referral = await env.DB.prepare(`
+    SELECT id, referrer_telegram_id, referred_telegram_id
+    FROM referrals
+    WHERE referred_telegram_id=? AND rewarded_at IS NULL
+    LIMIT 1
+  `).bind(referredTelegramId).first();
+
+  if (!referral) return false;
+
+  const reward = 10;
+
+  await env.DB.batch([
+    env.DB.prepare(`
+      INSERT OR IGNORE INTO points_ledger
+        (telegram_id, mission_id, event_id, points, description)
+      VALUES (?, NULL, ?, ?, ?)
+    `).bind(
+      referral.referrer_telegram_id,
+      `referral-${referral.id}-referrer`,
+      reward,
+      "Bonus de parrainage"
+    ),
+
+    env.DB.prepare(`
+      INSERT OR IGNORE INTO points_ledger
+        (telegram_id, mission_id, event_id, points, description)
+      VALUES (?, NULL, ?, ?, ?)
+    `).bind(
+      referral.referred_telegram_id,
+      `referral-${referral.id}-referred`,
+      reward,
+      "Bonus de bienvenue par parrainage"
+    ),
+
+    env.DB.prepare(`
+      UPDATE referrals
+      SET rewarded_at=CURRENT_TIMESTAMP
+      WHERE id=? AND rewarded_at IS NULL
+    `).bind(referral.id)
+  ]);
+
+  return true;
+}
+
+// =========================================================
+// ROUTES API
+// =========================================================
+
 async function handle(request, env) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204 });
@@ -579,6 +656,80 @@ async function handle(request, env) {
     return json({
       error: error.message || "authentication_failed"
     }, 401);
+  }
+
+  // =======================================================
+  // ROUTES PARRAINAGE
+  // =======================================================
+
+  if (path === "/api/referral" && method === "GET") {
+    const code = await getOrCreateReferralCode(env, userId);
+
+    const counts = await env.DB.prepare(`
+      SELECT
+        COUNT(*) AS total_referrals,
+        SUM(CASE WHEN rewarded_at IS NOT NULL THEN 1 ELSE 0 END)
+          AS rewarded_referrals
+      FROM referrals
+      WHERE referrer_telegram_id=?
+    `).bind(userId).first();
+
+    return json({
+      code,
+      total_referrals: Number(counts?.total_referrals || 0),
+      rewarded_referrals: Number(counts?.rewarded_referrals || 0),
+      reward_each: 10
+    });
+  }
+
+  if (path === "/api/referral/apply" && method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const code = String(body.code || "").trim().toUpperCase();
+
+    if (!/^[A-Z0-9]{6,20}$/.test(code)) {
+      return json({ error: "invalid_referral_code" }, 400);
+    }
+
+    const owner = await env.DB.prepare(`
+      SELECT telegram_id
+      FROM referral_codes
+      WHERE code=?
+    `).bind(code).first();
+
+    if (!owner) return json({ error: "referral_code_not_found" }, 404);
+
+    if (String(owner.telegram_id) === userId) {
+      return json({ error: "cannot_refer_yourself" }, 400);
+    }
+
+    const existing = await env.DB.prepare(`
+      SELECT id FROM referrals WHERE referred_telegram_id=?
+    `).bind(userId).first();
+
+    if (existing) {
+      return json({ error: "referral_already_applied" }, 409);
+    }
+
+    try {
+      await env.DB.prepare(`
+        INSERT INTO referrals
+          (referrer_telegram_id, referred_telegram_id, referral_code)
+        VALUES (?, ?, ?)
+      `).bind(String(owner.telegram_id), userId, code).run();
+    } catch {
+      return json({ error: "referral_already_applied" }, 409);
+    }
+
+    return json({
+      ok: true,
+      message: "Code de parrainage enregistré. Les 10 points seront crédités à chacun après ta première mission."
+    });
   }
 
   if (path === "/api/me" && method === "GET") {
@@ -1203,6 +1354,9 @@ async function handle(request, env) {
         error: "visit_already_completed_or_database_error"
       }, 409);
     }
+
+    // Déclenche le bonus de parrainage après la première mission terminée.
+    await rewardReferral(env, userId);
 
     return json({
       ok: true,
