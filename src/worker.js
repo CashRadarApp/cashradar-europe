@@ -1,4 +1,7 @@
-const POINTS_PER_EURO = 1000;
+const EUROS_PER_POINT = 2.50;
+const FREE_DAILY_LIMIT = 15;
+const VIP_DAILY_LIMIT = 41;
+const DEMO_WITHDRAWAL_MIN_POINTS = 800;
 const COUNTRIES = new Set(["FR", "BE", "ES", "DE"]);
 const LANGUAGES = new Set(["fr", "en", "es", "de"]);
 
@@ -129,7 +132,7 @@ async function handle(request, env) {
   if (path === "/api/me" && request.method === "GET") {
     const user = await env.DB.prepare("SELECT telegram_id,username,first_name,language,country,membership,created_at FROM users WHERE telegram_id=?").bind(userId).first();
     const points = await balance(env, userId);
-    return json({ user, points, euros: (points / POINTS_PER_EURO).toFixed(2), points_per_euro: POINTS_PER_EURO });
+    return json({ user, points, euros: (points * EUROS_PER_POINT).toFixed(2), euros_per_point: EUROS_PER_POINT });
   }
   if (path === "/api/profile" && request.method === "POST") {
     const b = await request.json();
@@ -139,10 +142,12 @@ async function handle(request, env) {
   }
   if (path === "/api/missions" && request.method === "GET") {
     const user = await env.DB.prepare("SELECT country,membership FROM users WHERE telegram_id=?").bind(userId).first();
+    const cap = user.membership === "vip" ? VIP_DAILY_LIMIT : FREE_DAILY_LIMIT;
+    const usage = await env.DB.prepare("SELECT COUNT(*) AS used FROM mission_daily_claims WHERE telegram_id=? AND window_start>=datetime('now','-24 hours')").bind(userId).first();
     const rows = await env.DB.prepare(`SELECT id,title,description,country,tier,points,partner,url FROM missions
       WHERE active=1 AND (country=? OR country='ALL') AND (tier='free' OR ?='vip')
       ORDER BY id DESC`).bind(user.country,user.membership).all();
-    return json(rows.results || []);
+    return json({ missions: rows.results || [], daily_limit: cap, used_today: Number(usage?.used || 0), remaining: Math.max(0, cap-Number(usage?.used || 0)), membership: user.membership });
   }
   if (path === "/api/missions/start" && request.method === "POST") {
     const b = await request.json();
@@ -151,16 +156,29 @@ async function handle(request, env) {
     const user = await env.DB.prepare("SELECT country,membership FROM users WHERE telegram_id=?").bind(userId).first();
     if (mission.country !== "ALL" && mission.country !== user.country) return json({ error: "country_not_eligible" }, 403);
     if (mission.tier === "vip" && user.membership !== "vip") return json({ error: "vip_required" }, 403);
+    const cap = user.membership === "vip" ? VIP_DAILY_LIMIT : FREE_DAILY_LIMIT;
+    const usage = await env.DB.prepare("SELECT COUNT(*) AS used FROM mission_daily_claims WHERE telegram_id=? AND window_start>=datetime('now','-24 hours')").bind(userId).first();
+    if (Number(usage?.used || 0) >= cap) return json({ error: "daily_mission_limit_reached" }, 429);
     try {
-      await env.DB.prepare("INSERT INTO mission_starts(telegram_id,mission_id) VALUES(?,?)").bind(userId, mission.id).run();
-    } catch { return json({ error: "mission_already_started" }, 409); }
-    return json({ ok: true, partner_url: mission.url, note: "La mission sera créditée uniquement après confirmation authentifiée du partenaire." });
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO mission_starts(telegram_id,mission_id) VALUES(?,?)").bind(userId, mission.id),
+        env.DB.prepare("INSERT INTO mission_daily_claims(telegram_id,mission_id) VALUES(?,?)").bind(userId, mission.id)
+      ]);
+    } catch { return json({ error: "mission_already_started_or_claimed" }, 409); }
+    return json({ ok: true, partner_url: mission.url, remaining: cap-Number(usage?.used || 0)-1, note: "Mission démarrée. Les points seront crédités uniquement après confirmation authentifiée du partenaire." });
   }
   if (path === "/api/withdrawals" && request.method === "POST") {
-    return json({ error: "withdrawals_not_enabled_yet", note: "Les retraits seront activés après intégration d'un prestataire de paiement sécurisé et vérification réglementaire." }, 503);
+    const b = await request.json();
+    if (!["paypal_demo","bank_demo"].includes(b.payout_method) || typeof b.demo_reference !== "string" || !/^DEMO-[A-Z0-9-]{4,40}$/.test(b.demo_reference)) return json({ error: "demo_reference_required" }, 400);
+    const points = await balance(env, userId);
+    const pending = await env.DB.prepare("SELECT COALESCE(SUM(points),0) AS points FROM demo_withdrawals WHERE telegram_id=? AND status='pending'").bind(userId).first();
+    const available = points - Number(pending?.points || 0);
+    if (!Number.isInteger(b.points) || b.points < DEMO_WITHDRAWAL_MIN_POINTS || b.points > available) return json({ error: "minimum_800_points_or_insufficient_balance" }, 400);
+    const r = await env.DB.prepare("INSERT INTO demo_withdrawals(telegram_id,points,payout_method,demo_reference) VALUES(?,?,?,?)").bind(userId,b.points,b.payout_method,b.demo_reference).run();
+    return json({ ok: true, withdrawal_id: r.meta.last_row_id, status: "demo_pending", note: "Simulation uniquement : aucun paiement ne sera effectué." });
   }
   if (path === "/api/withdrawals" && request.method === "GET") {
-    const rows = await env.DB.prepare("SELECT id,points,status,created_at FROM withdrawals WHERE telegram_id=? ORDER BY id DESC").bind(userId).all();
+    const rows = await env.DB.prepare("SELECT id,points,status,created_at FROM demo_withdrawals WHERE telegram_id=? ORDER BY id DESC").bind(userId).all();
     return json(rows.results || []);
   }
   if (path === "/api/ledger" && request.method === "GET") {
