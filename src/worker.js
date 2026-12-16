@@ -244,10 +244,13 @@ async function dailyUsage(env, telegramId, tier = null) {
     `).bind(telegramId).first();
   }
 
-  let quizRows = { n: 0 };eted_at >= datetime('now','-24 hours')
-        AND status='completed'
-    `).bind(telegramId).first();
-  }
+    let quizRows = await env.DB.prepare(`
+    SELECT COUNT(*) AS n
+    FROM vip_quiz_claims
+    WHERE telegram_id=?
+      AND completed_at >= datetime('now','-24 hours')
+      AND status='completed'
+  `).bind(telegramId).first();
 
   return Number(missionRows?.n || 0) +
     Number(visitRows?.n || 0) +
