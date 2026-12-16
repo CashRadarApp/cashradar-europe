@@ -150,7 +150,16 @@ async function handle(request, env) {
   if (path === "/api/missions" && request.method === "GET") {
     const user = await env.DB.prepare("SELECT country,membership FROM users WHERE telegram_id=?").bind(userId).first();
     const cap = user.membership === "vip" ? VIP_DAILY_LIMIT : FREE_DAILY_LIMIT;
-    const usage = await env.DB.prepare("SELECT COUNT(*) AS used FROM mission_daily_claims WHERE telegram_id=? AND window_start>=datetime('now','-24 hours')").bind(userId).first();
+
+    // COMPTE MISSIONS CLASSIQUES + VISITES SUR 24 HEURES
+    const usage = await env.DB.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM mission_daily_claims
+         WHERE telegram_id=? AND window_start>=datetime('now','-24 hours')) +
+        (SELECT COUNT(*) FROM visit_claims
+         WHERE telegram_id=? AND started_at>=datetime('now','-24 hours')) AS used
+    `).bind(userId, userId).first();
+
     const rows = await env.DB.prepare(`SELECT id,title,description,country,tier,points,partner,url FROM missions
       WHERE active=1 AND (country=? OR country='ALL') AND (tier='free' OR ?='vip')
       ORDER BY id DESC`).bind(user.country,user.membership).all();
@@ -164,7 +173,16 @@ async function handle(request, env) {
     if (mission.country !== "ALL" && mission.country !== user.country) return json({ error: "country_not_eligible" }, 403);
     if (mission.tier === "vip" && user.membership !== "vip") return json({ error: "vip_required" }, 403);
     const cap = user.membership === "vip" ? VIP_DAILY_LIMIT : FREE_DAILY_LIMIT;
-    const usage = await env.DB.prepare("SELECT COUNT(*) AS used FROM mission_daily_claims WHERE telegram_id=? AND window_start>=datetime('now','-24 hours')").bind(userId).first();
+
+    // COMPTE MISSIONS CLASSIQUES + VISITES SUR 24 HEURES
+    const usage = await env.DB.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM mission_daily_claims
+         WHERE telegram_id=? AND window_start>=datetime('now','-24 hours')) +
+        (SELECT COUNT(*) FROM visit_claims
+         WHERE telegram_id=? AND started_at>=datetime('now','-24 hours')) AS used
+    `).bind(userId, userId).first();
+
     if (Number(usage?.used || 0) >= cap) return json({ error: "daily_mission_limit_reached" }, 429);
     try {
       await env.DB.batch([
