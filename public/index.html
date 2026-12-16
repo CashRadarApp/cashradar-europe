@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="fr">
 <head>
@@ -84,8 +83,25 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
   <span id="countdown" class="countdown"></span>
  </div>
  <div id="quota" class="small"></div>
+
+ <div id="vipMissionProgress" class="card hidden" style="margin:12px 0">
+  <div class="row">
+   <strong>▶️ Missions YouTube</strong>
+   <span class="pill vip" id="vipYoutubeCount">0/0</span>
+  </div>
+  <p class="small">Progression de tes missions YouTube VIP.</p>
+ </div>
+
  <div id="missions" class="list">
   <div class="empty">Chargement des missions…</div>
+ </div>
+
+ <div id="vipFilterQuizArea" class="hidden">
+  <div class="row" style="margin:18px 0 10px">
+   <h3>🧠 Quiz VIP</h3>
+   <span class="pill vip" id="vipFilterQuizCount">0/0</span>
+  </div>
+  <div id="vipFilterQuizzes" class="list"></div>
  </div>
 </section>
 
@@ -126,18 +142,32 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
  <div class="card">
   <span class="pill vip">PREMIUM</span>
   <h3 style="margin-top:10px">Missions réservées aux membres VIP</h3>
-  <p class="muted">L'espace VIP est réservé aux membres ayant un accès VIP actif.</p>
+  <p class="muted">Retrouve ici tes missions YouTube et tes quiz exclusifs.</p>
   <p id="vipStatus" class="small">Le statut VIP est géré par un administrateur.</p>
   <button class="btn hidden" id="goVipMissions">Afficher les missions VIP</button>
   <p id="vipFreeMessage" class="small">🔒 Passe en formule VIP pour débloquer les missions et les quiz exclusifs.</p>
+  <button class="btn hidden" id="joinVipButton">Rejoindre le VIP</button>
  </div>
- <div id="vipQuizArea" class="hidden">
-  <div class="row" style="margin:14px 0 10px">
-   <h3>🧠 Quiz VIP</h3>
-   <span id="quizQuota" class="small"></span>
+
+ <div id="vipMemberContent" class="hidden">
+  <div class="card" style="margin-top:14px">
+   <div class="row">
+    <h3>▶️ Missions YouTube</h3>
+    <span class="pill vip" id="vipTabYoutubeCount">0/0</span>
+   </div>
+   <p class="small">Tes missions YouTube réservées aux membres VIP.</p>
+   <div id="vipTabYoutubeMissions" class="list"></div>
   </div>
-  <div id="vipQuizzes" class="list">
-   <div class="empty">Chargement des quiz…</div>
+
+  <div style="margin-top:18px">
+   <div class="row" style="margin-bottom:10px">
+    <h3>🧠 Quiz VIP</h3>
+    <span class="pill vip" id="vipTabQuizCount">0/0</span>
+   </div>
+   <div class="small" id="quizQuota"></div>
+   <div id="vipQuizzes" class="list">
+    <div class="empty">Chargement des quiz…</div>
+   </div>
   </div>
  </div>
 </section>
@@ -236,7 +266,11 @@ function tab(name){
   button.classList.toggle("active",button.dataset.tab===name);
  });
  if(name==="wallet") loadWithdrawals();
- if(name==="vip" && currentMembership==="vip") loadQuizzes();
+ if(name==="vip" && currentMembership==="vip"){
+  loadVipProgress();
+  loadVipTabMissions();
+  loadQuizzes("vipQuizzes");
+ }
 }
 
 document.querySelectorAll(".tabs [data-tab]").forEach(button=>{
@@ -292,7 +326,10 @@ async function loadMe(){
  $("country").value = data.user.country;
  $("language").value = data.user.language;
  $("countryLabel").textContent = ({
-  FR:"🇫🇷 France",BE:"🇧🇪 Belgique",ES:"🇪🇸 Espagne",DE:"🇩🇪 Allemagne"
+  FR:"🇫🇷 France",
+  BE:"🇧🇪 Belgique",
+  ES:"🇪🇸 Espagne",
+  DE:"🇩🇪 Allemagne"
  })[data.user.country] || data.user.country;
 
  currentMembership = data.user.membership || "free";
@@ -304,7 +341,14 @@ async function loadMe(){
   : "Ton compte est en formule gratuite. Les contenus VIP restent verrouillés.";
  $("goVipMissions").classList.toggle("hidden",currentMembership!=="vip");
  $("vipFreeMessage").classList.toggle("hidden",currentMembership==="vip");
- $("vipQuizArea").classList.toggle("hidden",currentMembership!=="vip");
+ $("joinVipButton").classList.toggle("hidden",currentMembership==="vip");
+ $("vipMemberContent").classList.toggle("hidden",currentMembership!=="vip");
+
+ if(currentMembership==="vip"){
+  await loadVipProgress();
+ }else{
+  $("vipMissionProgress").classList.add("hidden");
+ }
 }
 
 function missionStatus(m){
@@ -449,51 +493,114 @@ async function completeMission(m,button){
  }
 }
 
-async function loadQuizzes(){
+async function loadVipProgress(){
+ if(currentMembership!=="vip") return;
+ try{
+  const data = await api("/api/vip/progress");
+  const youtube = data.youtube || {completed:0,total:0};
+  const quizzes = data.quizzes || {completed:0,total:0};
+  const youtubeText = `${youtube.completed}/${youtube.total}`;
+  const quizText = `${quizzes.completed}/${quizzes.total}`;
+
+  ["vipYoutubeCount","vipTabYoutubeCount"].forEach(id=>{
+   if($(id)) $(id).textContent = youtubeText;
+  });
+  ["vipFilterQuizCount","vipTabQuizCount"].forEach(id=>{
+   if($(id)) $(id).textContent = quizText;
+  });
+ }catch(error){
+  console.error("Erreur progression VIP :",error);
+ }
+}
+
+async function loadVipTabMissions(){
+ if(currentMembership!=="vip") return;
+
+ const box = $("vipTabYoutubeMissions");
+ box.innerHTML = '<div class="empty">Chargement des missions YouTube…</div>';
+
+ try{
+  const data = await api("/api/visits?category=visit&tier=vip");
+  const rows = (data.missions || []).filter(m=>m.platform==="YouTube");
+  box.innerHTML = "";
+
+  if(!rows.length){
+   box.innerHTML = '<div class="empty">Aucune mission YouTube disponible pour le moment.</div>';
+   return;
+  }
+
+  const previousCategory = activeCategory;
+  activeCategory = "visit";
+  rows.forEach(m=>box.append(makeMissionCard(m)));
+  activeCategory = previousCategory;
+ }catch(error){
+  box.innerHTML = "";
+  const message = document.createElement("div");
+  message.className = "empty";
+  message.textContent = "Impossible de charger les missions : "+error.message;
+  box.append(message);
+ }
+}
+
+async function loadQuizzes(boxId="vipQuizzes"){
  if(currentMembership!=="vip" || quizLoading) return;
+
  quizLoading = true;
- const box = $("vipQuizzes");
+ const box = $(boxId);
  box.innerHTML = '<div class="empty">Chargement des quiz…</div>';
+
  try{
   const data = await api("/api/quizzes");
   quizUsedToday = Number(data.used_today || 0);
-  $("quizQuota").textContent = `${quizUsedToday}/41 activités VIP utilisées`;
+  $("quizQuota").textContent = `${quizUsedToday}/41 activités VIP utilisées aujourd’hui`;
   box.innerHTML = "";
+
   const rows = data.quizzes || [];
   if(!rows.length){
    box.innerHTML = '<div class="empty">Tous les quiz disponibles ont été complétés pour aujourd’hui. Reviens demain !</div>';
+   await loadVipProgress();
    return;
   }
+
   rows.forEach(quiz=>{
    const card = document.createElement("article");
    card.className = "card mission-card";
+
    const title = document.createElement("div");
    title.className = "mission-title";
    title.textContent = quiz.title || "Quiz VIP";
+
    const question = document.createElement("p");
    question.className = "mission-desc";
    question.textContent = quiz.question || "";
+
    const options = document.createElement("div");
    options.style.display = "grid";
    options.style.gap = "8px";
+
    const feedback = document.createElement("p");
    feedback.className = "small";
+
    const submit = document.createElement("button");
    submit.className = "btn";
    submit.textContent = "Valider ma réponse";
+
    let selected = "";
 
    (quiz.options || []).forEach(option=>{
     const label = document.createElement("label");
     label.className = "quiz-option";
+
     const radio = document.createElement("input");
     radio.type = "radio";
-    radio.name = "quiz-"+quiz.id;
+    radio.name = "quiz-"+boxId+"-"+quiz.id;
     radio.value = String(option);
     radio.addEventListener("change",()=>{selected=String(option);});
-    const text = document.createElement("span");
-    text.textContent = String(option);
-    label.append(radio,text);
+
+    const optionText = document.createElement("span");
+    optionText.textContent = String(option);
+
+    label.append(radio,optionText);
     options.append(label);
    });
 
@@ -502,21 +609,25 @@ async function loadQuizzes(){
      notify("Choisis une réponse avant de valider.");
      return;
     }
+
     submit.disabled = true;
     submit.textContent = "Vérification…";
+
     try{
      const result = await api("/api/quizzes/answer",{
       method:"POST",
       body:JSON.stringify({quiz_id:quiz.id,answer:selected})
      });
+
      if(result.correct){
       quizUsedToday += 1;
-      $("quizQuota").textContent = `${quizUsedToday}/41 activités VIP utilisées`;
+      $("quizQuota").textContent = `${quizUsedToday}/41 activités VIP utilisées aujourd’hui`;
       feedback.textContent = `Bonne réponse ! +${result.credited_points} point(s) ajouté(s).`;
       feedback.style.color = "#8ee4b1";
       submit.textContent = "Quiz terminé";
       options.querySelectorAll("input").forEach(input=>input.disabled=true);
       await loadMe();
+      await loadVipProgress();
      }else{
       feedback.textContent = result.message || "Mauvaise réponse. Essaie encore.";
       feedback.style.color = "#f5d58a";
@@ -536,10 +647,13 @@ async function loadQuizzes(){
 
    const reward = document.createElement("div");
    reward.className = "points";
-   reward.textContent = "+"+Number(quiz.points || 1)+" point";
+   reward.textContent = "+"+Number(quiz.points || 1)+" point(s)";
+
    card.append(title,question,options,reward,submit,feedback);
    box.append(card);
   });
+
+  await loadVipProgress();
  }catch(error){
   box.innerHTML = "";
   const message = document.createElement("div");
@@ -556,7 +670,11 @@ async function loadMissions(){
  box.innerHTML = '<div class="empty">Chargement des missions…</div>';
  $("quota").textContent = "";
 
- if(activeCategory==="visit" && activeTier==="vip" && currentMembership!=="vip"){
+ const isVip = activeCategory==="visit" && activeTier==="vip";
+ $("vipMissionProgress").classList.toggle("hidden",!isVip);
+ $("vipFilterQuizArea").classList.toggle("hidden",!isVip);
+
+ if(isVip && currentMembership!=="vip"){
   box.innerHTML = '<div class="empty">🔒 Les missions VIP sont réservées aux membres VIP.</div>';
   $("missionIntro").textContent = "Espace réservé aux membres VIP.";
   return;
@@ -568,6 +686,7 @@ async function loadMissions(){
  try{
   const data = await api("/api/visits?"+params.toString());
   box.innerHTML = "";
+
   if(data.next_refresh_at) startCountdown(data.next_refresh_at);
 
   if(activeCategory==="discovery"){
@@ -575,22 +694,31 @@ async function loadMissions(){
    $("quota").textContent = "Chaque découverte ne peut être récompensée qu'une seule fois.";
   }else if(activeTier==="vip"){
    $("missionIntro").textContent = "Tes missions réservées aux membres VIP.";
-   $("quota").textContent = `${data.used_today || 0}/${data.daily_limit || 41} missions utilisées — ${data.remaining ?? 0} restantes.`;
+   $("quota").textContent = `${data.used_today||0}/${data.daily_limit||41} missions utilisées — ${data.remaining??0} restantes.`;
+   await loadVipProgress();
   }else{
    $("missionIntro").textContent = "Tes missions gratuites du jour.";
-   $("quota").textContent = `${data.used_today || 0}/${data.daily_limit || 15} missions utilisées — ${data.remaining ?? 0} restantes.`;
+   $("quota").textContent = `${data.used_today||0}/${data.daily_limit||15} missions utilisées — ${data.remaining??0} restantes.`;
   }
 
-  const rows = data.missions || [];
+  let rows = data.missions || [];
+  if(isVip){
+   rows = rows.filter(m=>m.platform==="YouTube");
+   await loadQuizzes("vipFilterQuizzes");
+  }
+
   if(!rows.length){
    const empty = document.createElement("div");
    empty.className = "empty";
    empty.textContent = activeCategory==="discovery"
     ? "Aucune découverte disponible pour le moment."
-    : "Aucune mission disponible dans cette catégorie pour le moment.";
+    : isVip
+     ? "Aucune mission YouTube VIP disponible pour le moment."
+     : "Aucune mission disponible dans cette catégorie pour le moment.";
    box.append(empty);
    return;
   }
+
   rows.forEach(m=>box.append(makeMissionCard(m)));
  }catch(error){
   box.innerHTML = "";
@@ -673,6 +801,13 @@ $("goVipMissions").onclick = ()=>{
  }
  tab("missions");
  setFilter("visit","vip");
+};
+
+$("joinVipButton").onclick = ()=>{
+ const message = "Bonjour, je veux faire de la monnaie.";
+ const link = "https://t.me/Lionpronoofficie?text="+encodeURIComponent(message);
+ if(tg?.openTelegramLink) tg.openTelegramLink(link);
+ else window.open(link,"_blank","noopener");
 };
 
 $("saveProfile").onclick = async()=>{
