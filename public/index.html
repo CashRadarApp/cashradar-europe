@@ -308,7 +308,82 @@ function tab(name){
  if(name==="wallet") loadWithdrawals();
  if(name==="profile") loadReferral();
  if(name==="admin") loadAdminWithdrawals();
+function escapeAdminHtml(value){
+ return String(value ?? "").replace(/[&<>"']/g, char => ({
+  "&":"&amp;",
+  "<":"&lt;",
+  ">":"&gt;",
+  '"':"&quot;",
+  "'":"&#39;"
+ }[char]));
+}
 
+async function loadAdminWithdrawals(){
+ const container = $("adminWithdrawals");
+ container.innerHTML = '<div class="empty">Chargement…</div>';
+
+ try{
+  const rows = await api("/api/admin/referral-withdrawals");
+
+  if(!Array.isArray(rows) || rows.length===0){
+   container.innerHTML = '<div class="empty">Aucune demande de retrait.</div>';
+   return;
+  }
+
+  container.innerHTML = rows.map(item=>{
+   const amount = (Number(item.amount_cents || 0)/100).toFixed(2);
+   const id = Number(item.id);
+   const status = escapeAdminHtml(item.status);
+   const details = escapeAdminHtml(item.payout_details);
+   const method = escapeAdminHtml(item.payout_method);
+
+   return `
+    <div class="card">
+     <div class="row">
+      <strong>Demande #${id}</strong>
+      <span class="pill pending">${status}</span>
+     </div>
+     <h2>${amount} €</h2>
+     <p class="small">Utilisateur : ${escapeAdminHtml(item.telegram_id)}</p>
+     <p class="small">Moyen : ${method}</p>
+     <p class="small">Référence : ${details}</p>
+     <p class="small">Date : ${escapeAdminHtml(item.created_at)}</p>
+
+     <button class="btn secondary" onclick="updateAdminWithdrawal(${id},'approved')">
+      Accepter
+     </button>
+     <button class="btn secondary" onclick="updateAdminWithdrawal(${id},'rejected')">
+      Refuser
+     </button>
+     <button class="btn" onclick="updateAdminWithdrawal(${id},'paid')">
+      Marquer comme payé
+     </button>
+    </div>
+   `;
+  }).join("");
+
+ }catch(error){
+  container.innerHTML = '<div class="empty">Accès refusé ou erreur : '
+   + escapeAdminHtml(error.message) + '</div>';
+ }
+}
+
+async function updateAdminWithdrawal(id,status){
+ try{
+  await api("/api/admin/referral-withdrawals/"+id+"/status",{
+   method:"POST",
+   body:JSON.stringify({status})
+  });
+
+  notify("Statut de la demande mis à jour.");
+  await loadAdminWithdrawals();
+
+ }catch(error){
+  notify("Erreur : "+error.message);
+ }
+}
+
+$("refreshAdmin").onclick = loadAdminWithdrawals;
  if(name==="vip" && currentMembership==="vip"){
   loadVipProgress();
   loadVipTabMissions();
