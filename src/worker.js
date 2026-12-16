@@ -1,3 +1,4 @@
+import { handleVisitRoutes } from "./worker_visits.js";
 const EUROS_PER_POINT = 2.50;
 const FREE_DAILY_LIMIT = 15;
 const VIP_DAILY_LIMIT = 41;
