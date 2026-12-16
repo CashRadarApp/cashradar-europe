@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="fr">
 <head>
@@ -37,7 +36,7 @@ h2{font-size:18px;margin:16px 0 10px}
 h3{font-size:15px;margin:0 0 6px}
 .small{font-size:12px;color:var(--muted);line-height:1.5}
 .empty{color:var(--muted);padding:18px;text-align:center;background:var(--panel);border:1px dashed var(--line);border-radius:14px}
-.filters{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0}
+.filters{display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin:12px 0}
 .filters .btn{margin:0;padding:11px 6px;font-size:12px}
 .filters .selected{outline:1px solid var(--green);background:#24533a}
 .mission-card{display:grid;gap:10px}
@@ -77,7 +76,6 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
  <div class="filters">
   <button class="btn selected" data-category="visit" data-tier="free">Quotidiennes</button>
   <button class="btn secondary" data-category="discovery">Découvertes</button>
-  <button class="btn secondary hidden" id="vipFilter" data-category="visit" data-tier="vip">VIP</button>
  </div>
  <div class="row small" style="margin:2px 0 10px">
   <span id="missionIntro">Tes missions du jour</span>
@@ -335,7 +333,6 @@ async function loadMe(){
 
  currentMembership = data.user.membership || "free";
  $("memberTag").textContent = currentMembership.toUpperCase();
- $("vipFilter").classList.toggle("hidden",currentMembership!=="vip");
  $("greeting").textContent = "Bienvenue "+(data.user.first_name || "sur CashRadar");
  $("vipStatus").textContent = currentMembership==="vip"
   ? "Ton accès VIP est actif."
@@ -434,32 +431,61 @@ function makeMissionCard(m){
  return card;
 }
 
-async function startMission(m,button){
- let popup = null;
+/*
+ * Ouvre la destination sans créer de fenêtre about:blank.
+ * Dans Telegram, openLink conserve la mini-application dans Telegram.
+ */
+function openMissionDestination(destination){
+ let url;
  try{
-  popup = window.open("about:blank","_blank");
+  url = new URL(destination,window.location.href);
+ }catch{
+  throw new Error("Le lien de cette mission est invalide.");
+ }
+
+ if(url.protocol!=="https:" && url.protocol!=="http:"){
+  throw new Error("Le lien de cette mission n'est pas sécurisé.");
+ }
+
+ if(tg?.openLink){
+  tg.openLink(url.href);
+  return;
+ }
+
+ window.open(url.href,"_blank","noopener,noreferrer");
+}
+
+async function startMission(m,button){
+ try{
   button.disabled = true;
   button.textContent = "Préparation…";
+
   const result = await api("/api/visits/start",{
    method:"POST",
    body:JSON.stringify({visit_mission_id:m.id,mission_id:m.id})
   });
+
   const destination = result.partner_url || result.url;
+
   if(destination){
-   if(popup) popup.location.href = destination;
-   else {window.location.href=destination;return;}
-  }else if(popup) popup.close();
+   openMissionDestination(destination);
+  }else{
+   throw new Error("Aucun lien n'a été fourni pour cette mission.");
+  }
+
   button.textContent = "J'ai effectué la mission";
   button.disabled = false;
   button.onclick = ()=>{
    button.textContent = "Obtenir ma récompense";
    button.onclick = ()=>completeMission(m,button);
   };
+
   await loadMissions();
+
  }catch(error){
-  if(popup) popup.close();
   button.disabled = false;
   button.textContent = "Ouvrir la mission";
+
   const messages = {
    daily_mission_limit_reached:"Tu as atteint ta limite de missions pour cette période.",
    discovery_already_completed:"Cette découverte a déjà été récompensée.",
@@ -467,6 +493,7 @@ async function startMission(m,button){
    country_not_eligible:"Cette mission n'est pas disponible dans ton pays.",
    vip_required:"Cette mission est réservée aux membres VIP."
   };
+
   notify(messages[error.message] || error.message);
  }
 }
