@@ -306,8 +306,15 @@ function tab(name){
  });
 
  if(name==="wallet") loadWithdrawals();
- if(name==="profile") loadReferral();
- if(name==="admin") loadAdminWithdrawals();
+ if(name==="profile") loadReferral(); if(name==="admin") loadAdminWithdrawals();
+
+ if(name==="vip" && currentMembership==="vip"){
+  loadVipProgress();
+  loadVipTabMissions();
+  loadQuizzes("vipQuizzes");
+ }
+}
+
 function escapeAdminHtml(value){
  return String(value ?? "").replace(/[&<>"']/g, char => ({
   "&":"&amp;",
