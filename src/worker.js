@@ -776,3 +776,321 @@ async function handle(request, env) {
     next_refresh_at: Math.floor(nextRefresh.getTime() / 1000)
   });
 }
+
+  if (
+    path === "/api/visits/start" &&
+    request.method === "POST"
+  ) {
+    let b;
+    try {
+      b = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const missionId = Number(b.visit_mission_id);
+    if (!Number.isInteger(missionId) || missionId < 1) {
+      return json({ error: "invalid_mission_id" }, 400);
+    }
+
+    const mission = await env.DB.prepare(`
+      SELECT *
+      FROM visit_missions
+      WHERE id=? AND active=1
+    `).bind(missionId).first();
+
+    if (!mission) {
+      return json({ error: "visit_not_found" }, 404);
+    }
+
+    const user = await env.DB.prepare(`
+      SELECT country,membership
+      FROM users
+      WHERE telegram_id=?
+    `).bind(userId).first();
+
+    if (
+      mission.country !== "ALL" &&
+      mission.country !== user.country
+    ) {
+      return json({ error: "country_not_eligible" }, 403);
+    }
+
+    if (
+      mission.tier === "vip" &&
+      user.membership !== "vip"
+    ) {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    const used = await dailyUsage(
+      env,
+      userId,
+      mission.tier
+    );
+
+    const cap =
+      mission.tier === "vip"
+        ? VIP_DAILY_LIMIT
+        : FREE_DAILY_LIMIT;
+
+    if (used >= cap) {
+      return json({
+        error: "daily_mission_limit_reached"
+      }, 429);
+    }
+
+    try {
+      const result = await env.DB.prepare(`
+        INSERT INTO visit_claims
+          (telegram_id,visit_mission_id,status)
+        VALUES (?,?,'started')
+      `).bind(userId, missionId).run();
+
+      return json({
+        ok: true,
+        visit_mission_id: missionId,
+        url: mission.url,
+        minimum_seconds: 5,
+        remaining: Math.max(0, cap - used - 1)
+      });
+    } catch {
+      return json({
+        error: "visit_already_claimed_today"
+      }, 409);
+    }
+  }
+
+  if (
+    path === "/api/visits/complete" &&
+    request.method === "POST"
+  ) {
+    let b;
+    try {
+      b = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const missionId = Number(b.visit_mission_id);
+    if (!Number.isInteger(missionId) || missionId < 1) {
+      return json({ error: "invalid_mission_id" }, 400);
+    }
+
+    const claim = await env.DB.prepare(`
+      SELECT
+        c.id,
+        c.status,
+        c.started_at,
+        m.points,
+        m.title,
+        m.category
+      FROM visit_claims c
+      JOIN visit_missions m
+        ON m.id=c.visit_mission_id
+      WHERE c.telegram_id=?
+        AND c.visit_mission_id=?
+        AND c.claim_day=date('now')
+    `).bind(userId, missionId).first();
+
+    if (!claim) {
+      return json({ error: "visit_not_started" }, 404);
+    }
+
+    if (claim.status === "completed") {
+      return json({ error: "visit_already_completed" }, 409);
+    }
+
+    const startedAt = Date.parse(
+      claim.started_at.replace(" ", "T") + "Z"
+    );
+
+    const elapsed = (Date.now() - startedAt) / 1000;
+
+    if (!Number.isFinite(elapsed) || elapsed < 5) {
+      return json({
+        error: "wait_five_seconds_before_returning",
+        seconds_remaining: Math.max(
+          1,
+          Math.ceil(5 - elapsed)
+        )
+      }, 429);
+    }
+
+    const eventId = `visit-${claim.id}`;
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`
+          UPDATE visit_claims
+          SET
+            status='completed',
+            completed_at=CURRENT_TIMESTAMP,
+            event_id=?
+          WHERE id=?
+            AND status='started'
+        `).bind(eventId, claim.id),
+
+        env.DB.prepare(`
+          INSERT INTO points_ledger
+            (telegram_id,mission_id,event_id,points,description)
+          SELECT ?,NULL,?,?,?
+          WHERE EXISTS (
+            SELECT 1
+            FROM visit_claims
+            WHERE id=?
+              AND status='completed'
+              AND event_id=?
+          )
+        `).bind(
+          userId,
+          eventId,
+          Number(claim.points),
+          `Visite déclarée : ${claim.title}`,
+          claim.id,
+          eventId
+        ),
+
+        ...(claim.category === "discovery"
+          ? [
+              env.DB.prepare(`
+                INSERT OR IGNORE INTO discovery_claims
+                  (telegram_id,visit_mission_id)
+                VALUES (?,?)
+              `).bind(userId, missionId)
+            ]
+          : [])
+      ]);
+    } catch {
+      return json({
+        error: "visit_already_completed_or_database_error"
+      }, 409);
+    }
+
+    return json({
+      ok: true,
+      credited_points: Number(claim.points),
+      euros: (
+        Number(claim.points) * EUROS_PER_POINT
+      ).toFixed(2),
+      note: "Visite déclarée. Le visionnage ou l'abonnement n'est pas vérifié."
+    });
+  }
+
+  if (
+    path === "/api/withdrawals" &&
+    request.method === "GET"
+  ) {
+    const rows = await env.DB.prepare(`
+      SELECT id,points,payout_method,payout_details,
+             status,created_at
+      FROM withdrawals
+      WHERE telegram_id=?
+      ORDER BY id DESC
+    `).bind(userId).all();
+
+    return json({
+      withdrawals: rows.results || [],
+      balance: await balance(env, userId)
+    });
+  }
+
+  if (
+    path === "/api/withdrawals" &&
+    request.method === "POST"
+  ) {
+    let b;
+    try {
+      b = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    const points = Number(b.points);
+    const method = String(b.payout_method || "").trim();
+    const details = String(b.payout_details || "").trim();
+
+    if (
+      !Number.isInteger(points) ||
+      points < 5000 ||
+      !method ||
+      !details
+    ) {
+      return json({
+        error: "invalid_withdrawal",
+        minimum_points: 5000
+      }, 400);
+    }
+
+    const currentBalance = await balance(env, userId);
+
+    if (points > currentBalance) {
+      return json({ error: "insufficient_points" }, 400);
+    }
+
+    const pending = await env.DB.prepare(`
+      SELECT id
+      FROM withdrawals
+      WHERE telegram_id=?
+        AND status IN ('pending','approved')
+      LIMIT 1
+    `).bind(userId).first();
+
+    if (pending) {
+      return json({
+        error: "withdrawal_already_pending"
+      }, 409);
+    }
+
+    const result = await env.DB.prepare(`
+      INSERT INTO withdrawals
+        (telegram_id,points,payout_method,payout_details)
+      VALUES (?,?,?,?)
+    `).bind(
+      userId,
+      points,
+      method,
+      details
+    ).run();
+
+    return json({
+      ok: true,
+      withdrawal_id: result.meta.last_row_id,
+      status: "pending",
+      note: "Demande enregistrée. Le paiement n'est pas automatique."
+    });
+  }
+
+  if (
+    path === "/api/ledger" &&
+    request.method === "GET"
+  ) {
+    const rows = await env.DB.prepare(`
+      SELECT id,points,description,created_at
+      FROM points_ledger
+      WHERE telegram_id=?
+      ORDER BY id DESC
+      LIMIT 200
+    `).bind(userId).all();
+
+    return json({
+      entries: rows.results || [],
+      balance: await balance(env, userId)
+    });
+  }
+
+  return json({ error: "route_not_found" }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return cors(await handle(request, env));
+    } catch (e) {
+      return cors(json({
+        error: "internal_error",
+        message: e.message || "unknown_error"
+      }, 500));
+    }
+  }
+};
