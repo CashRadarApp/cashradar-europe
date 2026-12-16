@@ -5,6 +5,14 @@ const MIN_WITHDRAWAL_POINTS = 800;
 
 const COUNTRIES = new Set(["FR", "BE", "ES", "DE"]);
 const LANGUAGES = new Set(["fr", "en", "es", "de"]);
+const PLATFORMS = new Set([
+  "YouTube",
+  "TikTok",
+  "Instagram",
+  "Snapchat",
+  "Telegram",
+  "Partenaire"
+]);
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -464,7 +472,7 @@ async function handle(request, env) {
         body.title.trim() &&
         typeof body.description === "string" &&
         body.description.trim() &&
-        ["YouTube", "TikTok", "Instagram", "Partenaire"].includes(body.platform) &&
+        PLATFORMS.has(body.platform) &&
         ["FR", "BE", "ES", "DE", "ALL"].includes(country) &&
         ["free", "vip"].includes(tier) &&
         validHttpsUrl(body.url) &&
@@ -584,7 +592,6 @@ async function handle(request, env) {
     });
   }
 
-  // Progression VIP : missions YouTube et quiz réellement actifs.
   if (path === "/api/vip/progress" && method === "GET") {
     const user = await getUser(env, userId);
 
@@ -757,7 +764,6 @@ async function handle(request, env) {
     });
   }
 
-  // Quiz VIP : liste des questions.
   if (path === "/api/quizzes" && method === "GET") {
     const user = await getUser(env, userId);
     if (user.membership !== "vip") {
@@ -804,7 +810,6 @@ async function handle(request, env) {
     });
   }
 
-  // Quiz VIP : réponse et attribution du point.
   if (path === "/api/quizzes/answer" && method === "POST") {
     const user = await getUser(env, userId);
     if (user.membership !== "vip") {
@@ -900,7 +905,6 @@ async function handle(request, env) {
     });
   }
 
-  // Liste des missions de visite et de découverte.
   if (path === "/api/visits" && method === "GET") {
     const user = await getUser(env, userId);
     const category = url.searchParams.get("category") || "visit";
@@ -1021,7 +1025,6 @@ async function handle(request, env) {
     });
   }
 
-  // Démarrage d'une mission de visite.
   if (path === "/api/visits/start" && method === "POST") {
     let body;
     try {
@@ -1107,7 +1110,6 @@ async function handle(request, env) {
     });
   }
 
-  // Confirmation d'une mission de visite.
   if (path === "/api/visits/complete" && method === "POST") {
     let body;
     try {
@@ -1212,7 +1214,6 @@ async function handle(request, env) {
     });
   }
 
-  // Historique des retraits.
   if (path === "/api/withdrawals" && method === "GET") {
     const rows = await env.DB.prepare(`
       SELECT id, points, payout_method, payout_details,
@@ -1229,7 +1230,6 @@ async function handle(request, env) {
     });
   }
 
-  // Création d'une demande de retrait.
   if (path === "/api/withdrawals" && method === "POST") {
     let body;
     try {
@@ -1239,7 +1239,7 @@ async function handle(request, env) {
     }
 
     const points = Number(body.points);
-    const method = String(body.payout_method || "").trim();
+    const payoutMethod = String(body.payout_method || "").trim();
     const details = String(
       body.payout_details ?? body.demo_reference ?? ""
     ).trim();
@@ -1247,7 +1247,7 @@ async function handle(request, env) {
     if (
       !Number.isInteger(points) ||
       points < MIN_WITHDRAWAL_POINTS ||
-      !method ||
+      !payoutMethod ||
       !details
     ) {
       return json({
@@ -1280,7 +1280,7 @@ async function handle(request, env) {
       INSERT INTO withdrawals
         (telegram_id, points, payout_method, payout_details)
       VALUES (?, ?, ?, ?)
-    `).bind(userId, points, method, details).run();
+    `).bind(userId, points, payoutMethod, details).run();
 
     return json({
       ok: true,
@@ -1290,7 +1290,6 @@ async function handle(request, env) {
     });
   }
 
-  // Historique des points.
   if (path === "/api/ledger" && method === "GET") {
     const rows = await env.DB.prepare(`
       SELECT id, points, description, created_at
