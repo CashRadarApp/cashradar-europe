@@ -1,3 +1,4 @@
+
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -59,7 +60,7 @@ CREATE TABLE IF NOT EXISTS points_ledger (
 CREATE TABLE IF NOT EXISTS withdrawals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   telegram_id TEXT NOT NULL,
-  points INTEGER NOT NULL CHECK(points >= 5000),
+  points INTEGER NOT NULL CHECK(points >= 800),
   payout_method TEXT NOT NULL,
   payout_details TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','paid')),
