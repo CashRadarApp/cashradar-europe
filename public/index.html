@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="fr">
 <head>
@@ -64,7 +65,7 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
  <div class="muted">Valeur indicative : <strong id="euros">—</strong> €</div>
  <div class="stats">
   <div class="stat"><div class="muted">Pays</div><strong id="countryLabel">—</strong></div>
-  <div class="stat"><div class="muted">Valeur d'un point</div><strong>2,50 €</strong></div>
+  <div class="stat"><div class="muted">Valeur d'un point</div><strong>2,00 €</strong></div>
  </div>
 </section>
 
@@ -111,11 +112,11 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
   <div class="muted">Solde disponible</div>
   <div class="balance"><span id="walletEuros">0,00</span> €</div>
   <div class="small"><span id="walletPoints">0</span> points disponibles</div>
-  <p class="small">Valeur indicative : 1 point = 2,50 €. Les paiements réels ne sont pas encore connectés.</p>
+  <p class="small">Valeur indicative : 1 point = 2,00 €. Les paiements réels ne sont pas encore connectés.</p>
  </div>
  <h2>Demander un retrait</h2>
  <div class="card">
-  <p class="small">Minimum : <strong>800 points, soit 2 000 €</strong>.</p>
+  <p class="small">Minimum : <strong>800 points, soit 1 600 €</strong>.</p>
   <label>Nombre de points
    <input id="withdrawPoints" class="field" type="number" min="800" step="1" placeholder="800">
   </label>
@@ -207,7 +208,7 @@ label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
 
 <script>
 const MIN_WITHDRAWAL_POINTS = 800;
-const EUROS_PER_POINT = 2.50;
+const EUROS_PER_POINT = 2;
 
 const tg = window.Telegram?.WebApp;
 tg?.ready();
@@ -525,7 +526,7 @@ async function loadVipTabMissions(){
   box.innerHTML = "";
 
   if(!rows.length){
-   box.innerHTML = '<div class="empty">Aucune mission YouTube disponible pour le moment.</div>';
+   box.innerHTML = '<div class="empty">Aucune mission YouTube VIP disponible pour le moment.</div>';
    return;
   }
 
