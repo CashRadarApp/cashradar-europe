@@ -1130,6 +1130,12 @@ $("withdrawBtn").onclick = async()=>{
  try{
   await loadMe();
   await loadMissions();
+    try{
+   await api("/api/admin/referral-withdrawals");
+   $("adminTab").classList.remove("hidden");
+  }catch(error){
+   $("adminTab").classList.add("hidden");
+  }
  }catch(error){
   $("missions").innerHTML = '<div class="empty">Connexion impossible : '+error.message+'</div>';
  }
