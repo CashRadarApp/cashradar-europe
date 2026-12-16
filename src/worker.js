@@ -584,6 +584,64 @@ async function handle(request, env) {
     });
   }
 
+  // Progression VIP : missions YouTube et quiz réellement actifs.
+  if (path === "/api/vip/progress" && method === "GET") {
+    const user = await getUser(env, userId);
+
+    if (user.membership !== "vip") {
+      return json({ error: "vip_required" }, 403);
+    }
+
+    const youtubeTotal = await env.DB.prepare(`
+      SELECT COUNT(*) AS total
+      FROM visit_missions
+      WHERE active=1
+        AND category='visit'
+        AND tier='vip'
+        AND platform='YouTube'
+        AND (country=? OR country='ALL')
+    `).bind(user.country).first();
+
+    const youtubeCompleted = await env.DB.prepare(`
+      SELECT COUNT(DISTINCT c.visit_mission_id) AS completed
+      FROM visit_claims c
+      JOIN visit_missions m ON m.id=c.visit_mission_id
+      WHERE c.telegram_id=?
+        AND c.status='completed'
+        AND m.active=1
+        AND m.category='visit'
+        AND m.tier='vip'
+        AND m.platform='YouTube'
+        AND (m.country=? OR m.country='ALL')
+    `).bind(userId, user.country).first();
+
+    const quizTotal = await env.DB.prepare(`
+      SELECT COUNT(*) AS total
+      FROM vip_quizzes
+      WHERE active=1
+    `).first();
+
+    const quizCompleted = await env.DB.prepare(`
+      SELECT COUNT(DISTINCT c.quiz_id) AS completed
+      FROM vip_quiz_claims c
+      JOIN vip_quizzes q ON q.id=c.quiz_id
+      WHERE c.telegram_id=?
+        AND c.status='completed'
+        AND q.active=1
+    `).bind(userId).first();
+
+    return json({
+      youtube: {
+        completed: Number(youtubeCompleted?.completed || 0),
+        total: Number(youtubeTotal?.total || 0)
+      },
+      quizzes: {
+        completed: Number(quizCompleted?.completed || 0),
+        total: Number(quizTotal?.total || 0)
+      }
+    });
+  }
+
   if (path === "/api/profile" && method === "POST") {
     let body;
     try {
