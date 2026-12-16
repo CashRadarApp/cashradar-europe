@@ -192,6 +192,12 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.pathname.startsWith("/api/")) return cors(await handle(request, env));
+      if (!env.ASSETS || typeof env.ASSETS.fetch !== "function") {
+        return new Response("CashRadar Europe: le binding Assets n'est pas configuré.", {
+          status: 500,
+          headers: { "content-type": "text/plain; charset=utf-8" }
+        });
+      }
       return env.ASSETS.fetch(request);
     } catch (e) {
       return cors(json({ error: "server_error", detail: e.message }, 500));
