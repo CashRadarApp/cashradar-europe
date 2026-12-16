@@ -1,65 +1,631 @@
 <!doctype html>
 <html lang="fr">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#10251d"><title>CashRadar Europe</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10251d">
+<title>CashRadar Europe</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{color-scheme:dark;--bg:#0b1511;--panel:#14251d;--panel2:#1d3428;--green:#32c477;--muted:#a9bcb0;--line:#294236}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4faf6;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
-main{max-width:560px;margin:auto;padding:16px 14px 100px}.hero{background:linear-gradient(135deg,#173b2a,#10251d);border:1px solid #2a503b;border-radius:22px;padding:20px;margin:6px 0 16px}
-.brand{font-size:22px;font-weight:800}.muted{color:var(--muted);font-size:13px}.balance{font-size:34px;font-weight:800;margin:8px 0 0}.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.stat,.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}.tabs{position:fixed;bottom:0;left:0;right:0;background:#101e17;border-top:1px solid var(--line);display:flex;justify-content:center;gap:3px;padding:7px 4px calc(7px + env(safe-area-inset-bottom));z-index:5;overflow-x:auto}.tabs button{flex:1;min-width:61px;max-width:105px;background:transparent;color:var(--muted);border:0;padding:8px 2px;border-radius:12px;font-size:11px}.tabs button.active{background:var(--panel2);color:#fff}.btn{background:var(--green);color:#062012;border:0;border-radius:12px;padding:12px 14px;font-weight:750;width:100%;margin-top:10px}.btn.secondary{background:var(--panel2);color:#eaf7ef;border:1px solid var(--line)}.btn:disabled{opacity:.55}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.pill{font-size:11px;padding:5px 8px;border-radius:20px;background:#1e4732;color:#8ee4b1}.pill.vip{background:#45371a;color:#f5d58a}.points{color:#69dfa0;font-weight:800}.field,select{width:100%;background:#0d1b14;border:1px solid var(--line);border-radius:10px;padding:11px;color:#fff;margin-top:6px}.hidden{display:none}.notice{background:#392f18;color:#f2d89a;padding:11px;border-radius:12px;font-size:12px;margin:12px 0}.list{display:grid;gap:10px}h2{font-size:18px;margin:20px 0 10px}.empty{color:var(--muted);padding:20px;text-align:center}.small{font-size:12px;color:var(--muted);line-height:1.5}a{color:#83e5ac;word-break:break-all}
-</style></head>
-<body><main>
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#f4faf6;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:620px;margin:auto;padding:14px 14px calc(100px + env(safe-area-inset-bottom))}
+.hero{background:linear-gradient(135deg,#173b2a,#10251d);border:1px solid #2a503b;border-radius:22px;padding:18px;margin:6px 0 14px}
+.brand{font-size:21px;font-weight:850}
+.muted{color:var(--muted);font-size:13px;line-height:1.45}
+.balance{font-size:32px;font-weight:850;margin:7px 0 0}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:14px}
+.stat,.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.tabs{position:fixed;bottom:0;left:0;right:0;background:#101e17;border-top:1px solid var(--line);display:flex;justify-content:center;gap:4px;padding:7px 5px calc(7px + env(safe-area-inset-bottom));z-index:5}
+.tabs button{flex:1;max-width:140px;background:transparent;color:var(--muted);border:0;padding:8px 2px;border-radius:12px;font-size:12px}
+.tabs button.active{background:var(--panel2);color:#fff}
+.btn{background:var(--green);color:#062012;border:0;border-radius:12px;padding:12px 14px;font-weight:750;width:100%;margin-top:10px}
+.btn.secondary{background:var(--panel2);color:#eaf7ef;border:1px solid var(--line)}
+.btn:disabled{opacity:.5}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.pill{font-size:11px;padding:5px 9px;border-radius:20px;background:#1e4732;color:#8ee4b1;white-space:nowrap}
+.pill.vip{background:#45371a;color:#f5d58a}
+.pill.done{background:#173d2b;color:#8ee4b1}
+.points{color:#69dfa0;font-weight:800}
+.field,select{width:100%;background:#0d1b14;border:1px solid var(--line);border-radius:10px;padding:11px;color:#fff;margin-top:6px}
+.hidden{display:none!important}
+.notice{background:#20372a;color:#c6ead4;padding:12px;border:1px solid #315941;border-radius:13px;font-size:12px;line-height:1.5;margin:12px 0}
+.list{display:grid;gap:10px}
+h2{font-size:18px;margin:16px 0 10px}
+h3{font-size:15px;margin:0 0 6px}
+.small{font-size:12px;color:var(--muted);line-height:1.5}
+.empty{color:var(--muted);padding:18px;text-align:center;background:var(--panel);border:1px dashed var(--line);border-radius:14px}
+.filters{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0}
+.filters .btn{margin:0;padding:11px 6px;font-size:12px}
+.filters .selected{outline:1px solid var(--green);background:#24533a}
+.mission-card{display:grid;gap:8px}
+.mission-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.mission-icon{font-size:22px;flex:none}
+.mission-title{font-weight:750;line-height:1.3}
+.mission-desc{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.countdown{font-variant-numeric:tabular-nums;color:#b8f1cd;font-weight:750}
+label{display:block;margin:10px 0;font-size:13px;color:#dce9e0}
+@media(min-width:560px){main{padding-left:18px;padding-right:18px}}
+</style>
+</head>
+<body>
+<main>
+
 <section class="hero">
- <div class="row"><div class="brand">💸 CashRadar Europe</div><span class="pill" id="memberTag">FREE</span></div>
+ <div class="row">
+  <div class="brand">💸 CashRadar Europe</div>
+  <span class="pill" id="memberTag">FREE</span>
+ </div>
  <div class="muted" id="greeting">Ton espace missions</div>
- <div class="balance"><span id="points">—</span> <span style="font-size:15px">points</span></div>
- <div class="muted">Solde indicatif : <strong id="euros">—</strong> €</div>
- <div class="stats"><div class="stat"><div class="muted">Pays</div><strong id="countryLabel">—</strong></div><div class="stat"><div class="muted">Conversion</div><strong>1 point = 2,50 €</strong></div></div>
+ <div class="balance"><span id="points">—</span> <span style="font-size:14px;font-weight:650">points</span></div>
+ <div class="muted">Valeur indicative : <strong id="euros">—</strong> €</div>
+ <div class="stats">
+  <div class="stat"><div class="muted">Pays</div><strong id="countryLabel">—</strong></div>
+  <div class="stat"><div class="muted">Valeur d'un point</div><strong>2,50 €</strong></div>
+ </div>
 </section>
-<div class="notice">Chaque mission ouverte rapporte 1 point immédiatement. Les missions quotidiennes sont limitées à 15 (gratuit) ou 41 (VIP) par période de 24 h. Les 5 Découvertes sont à faire une seule fois. L'ouverture d'un lien ne prouve pas un visionnage, un abonnement ou un like. Les retraits restent simulés.</div>
+
+<div class="notice">
+ Les actions sur YouTube, Snapchat ou Telegram ne sont pas vérifiées automatiquement. La confirmation d'une mission repose sur la déclaration du membre.
+</div>
 
 <section id="missionsView">
- <div class="row"><h2>🎯 Mes missions</h2><button class="btn secondary" style="width:auto;margin:0" id="refresh">Actualiser</button></div>
- <div class="row" style="gap:6px;margin:8px 0 12px">
-  <button class="btn" data-category="visit" data-tier="free" style="margin:0">Quotidiennes</button>
-  <button class="btn secondary" data-category="discovery" style="margin:0">Découverte</button>
-  <button class="btn secondary" data-category="visit" data-tier="vip" style="margin:0">VIP</button>
+ <div class="row">
+  <h2>🎯 Mes missions</h2>
+  <button class="btn secondary" style="width:auto;margin:0" id="refresh">Actualiser</button>
  </div>
- <p class="small" id="missionIntro">Fais tes missions du jour : chaque ouverture validée ajoute 1 point.</p>
- <div id="missions" class="list"><div class="empty">Chargement…</div></div>
+
+ <div class="filters">
+  <button class="btn selected" data-category="visit" data-tier="free">Quotidiennes</button>
+  <button class="btn secondary" data-category="discovery">Découvertes</button>
+  <button class="btn secondary" data-category="visit" data-tier="vip">VIP</button>
+ </div>
+
+ <div class="row small" style="margin:2px 0 10px">
+  <span id="missionIntro">Tes missions du jour</span>
+  <span id="countdown" class="countdown"></span>
+ </div>
+
+ <div id="quota" class="small"></div>
+ <div id="missions" class="list">
+  <div class="empty">Chargement des missions…</div>
+ </div>
 </section>
-<section id="walletView" class="hidden"><h2>Mon portefeuille</h2><div class="card"><div class="muted">Solde disponible</div><div class="balance"><span id="walletEuros">0,00</span> €</div><p class="small">Seuil de simulation : 800 points (2 000 €). Aucun paiement réel n'est effectué.</p></div><h2>Demander un retrait</h2><div class="card"><label>Nombre de points<input id="withdrawPoints" class="field" type="number" min="800" step="1" placeholder="800"></label><label>Moyen de simulation<select id="payoutMethod" class="field"><option value="paypal_demo">PayPal (démo)</option><option value="bank_demo">Virement bancaire (démo)</option></select></label><label>Référence fictive<input id="payoutDetails" class="field" placeholder="DEMO-TEST-1234"></label><button class="btn" id="withdrawBtn">Envoyer la demande</button><p class="small">Simulation uniquement : aucun paiement réel. Ne saisis aucune vraie coordonnée bancaire ou PayPal.</p></div><h2>Historique des retraits</h2><div id="withdrawals" class="list"></div></section>
-<section id="vipView" class="hidden"><h2>👑 CashRadar VIP</h2><div class="card"><span class="pill vip">PREMIUM</span><h2>Les missions VIP</h2><p class="muted">L'espace VIP donne accès à un catalogue séparé pouvant afficher jusqu'à 41 missions par période de 24 heures.</p><p id="vipStatus">Le statut VIP est activé uniquement par un administrateur.</p><p><strong>L'achat VIP n'est pas encore activé.</strong></p><button class="btn" id="goVipMissions">Voir les missions VIP</button></div></section>
-<section id="profileView" class="hidden"><h2>Mon profil</h2><div class="card"><label>Pays<select id="country" class="field"><option value="FR">🇫🇷 France</option><option value="BE">🇧🇪 Belgique</option><option value="ES">🇪🇸 Espagne</option><option value="DE">🇩🇪 Allemagne</option></select></label><label>Langue<select id="language" class="field"><option value="fr">Français</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option></select></label><button class="btn" id="saveProfile">Enregistrer</button><p class="small" id="profileMsg"></p></div></section>
+<section id="walletView" class="hidden">
+ <h2>👛 Mon portefeuille</h2>
+ <div class="card">
+  <div class="muted">Solde disponible</div>
+  <div class="balance"><span id="walletEuros">0,00</span> €</div>
+  <p class="small">La valeur affichée est indicative. Les paiements réels ne sont pas encore connectés.</p>
+ </div>
+
+ <h2>Demander un retrait</h2>
+ <div class="card">
+  <label>Nombre de points
+   <input id="withdrawPoints" class="field" type="number" min="800" step="1" placeholder="800">
+  </label>
+  <label>Moyen souhaité
+   <select id="payoutMethod" class="field">
+    <option value="paypal_demo">PayPal</option>
+    <option value="bank_demo">Virement bancaire</option>
+   </select>
+  </label>
+  <label>Référence de demande
+   <input id="payoutDetails" class="field" placeholder="Référence de suivi">
+  </label>
+  <button class="btn" id="withdrawBtn">Envoyer la demande</button>
+  <p class="small">Cette demande sera enregistrée pour suivi. Aucun paiement ne sera exécuté tant que le système de paiement n'est pas activé. Ne saisis pas de coordonnées bancaires ici.</p>
+ </div>
+
+ <h2>Historique des demandes</h2>
+ <div id="withdrawals" class="list"></div>
+</section>
+
+<section id="vipView" class="hidden">
+ <h2>👑 Espace VIP</h2>
+ <div class="card">
+  <span class="pill vip">PREMIUM</span>
+  <h3 style="margin-top:10px">Missions réservées aux membres VIP</h3>
+  <p class="muted">L'accès VIP permet de consulter jusqu'à 41 missions quotidiennes. Les missions sont distinctes de la sélection gratuite.</p>
+  <p id="vipStatus" class="small">Le statut VIP est géré par un administrateur.</p>
+  <button class="btn" id="goVipMissions">Afficher les missions VIP</button>
+  <p class="small">L'achat d'un abonnement VIP n'est pas encore activé.</p>
+ </div>
+</section>
+
+<section id="profileView" class="hidden">
+ <h2>👤 Mon profil</h2>
+ <div class="card">
+  <label>Pays
+   <select id="country" class="field">
+    <option value="FR">🇫🇷 France</option>
+    <option value="BE">🇧🇪 Belgique</option>
+    <option value="ES">🇪🇸 Espagne</option>
+    <option value="DE">🇩🇪 Allemagne</option>
+   </select>
+  </label>
+  <label>Langue
+   <select id="language" class="field">
+    <option value="fr">Français</option>
+    <option value="en">English</option>
+    <option value="es">Español</option>
+    <option value="de">Deutsch</option>
+   </select>
+  </label>
+  <button class="btn" id="saveProfile">Enregistrer</button>
+  <p class="small" id="profileMsg"></p>
+ </div>
+</section>
+
 </main>
+
 <nav class="tabs">
-<button class="active" data-tab="missions">🎯<br>Missions</button>
-<button data-tab="wallet">👛<br>Portefeuille</button>
-<button data-tab="vip">👑<br>VIP</button>
-<button data-tab="profile">👤<br>Profil</button>
+ <button class="active" data-tab="missions">🎯<br>Missions</button>
+ <button data-tab="wallet">👛<br>Portefeuille</button>
+ <button data-tab="vip">👑<br>VIP</button>
+ <button data-tab="profile">👤<br>Profil</button>
 </nav>
+
 <script>
-const tg=window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+const tg=window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
+
 const initData=tg?.initData||"";
-const headers={"content-type":"application/json","authorization":"tma "+initData};
+const headers={
+ "content-type":"application/json",
+ "authorization":"tma "+initData
+};
+
 const $=id=>document.getElementById(id);
-let activeCategory="visit", activeTier="free";
-function money(n){return Number(n||0).toFixed(2).replace(".",",")}
-async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{...headers,...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Erreur");return d}
-function notify(msg){if(tg?.showAlert)tg.showAlert(msg);else alert(msg)}
-function tab(name){["missions","wallet","vip","profile"].forEach(x=>$(x+"View").classList.toggle("hidden",x!==name));document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===name));if(name==="wallet")loadWithdrawals()}
-document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>tab(b.dataset.tab)));
-document.querySelectorAll("[data-category]").forEach(b=>b.addEventListener("click",()=>{activeCategory=b.dataset.category;activeTier=b.dataset.tier||"free";document.querySelectorAll("[data-category]").forEach(x=>{x.classList.toggle("secondary",x!==b);});loadMissions()}));
-async function loadMe(){const d=await api("/api/me");$("points").textContent=Number(d.points).toLocaleString("fr-FR");$("euros").textContent=money(d.euros);$("walletEuros").textContent=money(d.euros);$("country").value=d.user.country;$("language").value=d.user.language;$("countryLabel").textContent=({FR:"🇫🇷 France",BE:"🇧🇪 Belgique",ES:"🇪🇸 Espagne",DE:"🇩🇪 Allemagne"})[d.user.country];$("memberTag").textContent=d.user.membership.toUpperCase();$("greeting").textContent="Bienvenue "+(d.user.first_name||"sur CashRadar");$("vipStatus").textContent=d.user.membership==="vip"?"Ton accès VIP est actif.":"Ton compte est actuellement en formule gratuite. L'accès aux missions VIP est réservé aux membres VIP."}
-async function loadMissions(){const box=$("missions");box.innerHTML='<div class="empty">Chargement…</div>';const params=new URLSearchParams({category:activeCategory});if(activeCategory==="visit")params.set("tier",activeTier);try{const d=await api("/api/visits?"+params.toString());box.innerHTML="";if(activeCategory==="discovery"){$("missionIntro").textContent="Tes 5 vidéos Meroco : chacune rapporte 1 point, une seule fois au total."}else if(activeTier==="vip"){$("missionIntro").textContent="Jusqu'à 41 missions VIP par période de 24 heures. Chaque ouverture rapporte 1 point."}else{$("missionIntro").textContent=`Missions quotidiennes : ${d.used_today}/${d.daily_limit} utilisées — ${d.remaining} restantes. Chaque ouverture rapporte 1 point.`}
-if(!d.missions?.length){const e=document.createElement("div");e.className="empty";e.textContent=activeCategory==="discovery"?"Tu as déjà terminé toutes les Découvertes disponibles. Elles ne reviendront pas.":(d.remaining===0?"Bravo ! Tu as terminé toutes tes missions disponibles pour aujourd'hui. Reviens demain.":"Aucune mission disponible pour le moment.");box.append(e);return}
-for(const m of d.missions){const card=document.createElement("article");card.className="card";const title=document.createElement("strong");title.textContent=m.title;const desc=document.createElement("p");desc.className="muted";desc.textContent=m.description||"Ouvre le lien pour recevoir 1 point.";const row=document.createElement("div");row.className="row";const reward=document.createElement("span");reward.className="points";reward.textContent="+1 point";const platform=document.createElement("span");platform.className="pill"+(m.tier==="vip"?" vip":"");platform.textContent=m.platform||"Partenaire";row.append(reward,platform);const btn=document.createElement("button");btn.className="btn";btn.textContent="Ouvrir et gagner 1 point";btn.onclick=async()=>{const popup=window.open("about:blank","_blank");btn.disabled=true;btn.textContent="Validation…";try{const result=await api("/api/visits/start",{method:"POST",body:JSON.stringify({mission_id:m.id})});if(popup)popup.location.href=result.partner_url;else if(result.partner_url)window.location.href=result.partner_url;notify("+1 point ajouté à ton portefeuille !");await loadMe();await loadMissions()}catch(err){if(popup)popup.close();btn.disabled=false;btn.textContent="Ouvrir et gagner 1 point";notify(err.message==="daily_mission_limit_reached"?"Tu as atteint ta limite de missions pour aujourd'hui.":err.message==="discovery_already_completed"?"Cette Découverte a déjà été récompensée.":err.message==="visit_already_claimed_today"?"Cette mission a déjà été faite aujourd'hui.":err.message)}};card.append(title,desc,row,btn);box.append(card)}
-}catch(e){box.innerHTML='<div class="empty">Impossible de charger les missions : '+e.message+'</div>'}}
-async function loadWithdrawals(){try{const rows=await api("/api/withdrawals");$("withdrawals").innerHTML=rows.length?rows.map(x=>`<div class="card">${x.points} points — ${x.status}</div>`).join(""):'<div class="empty">Aucune demande.</div>'}catch(e){$("withdrawals").textContent=e.message}}
-$("refresh").onclick=()=>{loadMe();loadMissions()};$("goVipMissions").onclick=()=>{tab("missions");activeCategory="visit";activeTier="vip";document.querySelector('[data-category="visit"][data-tier="vip"]').click()};
-$("saveProfile").onclick=async()=>{try{await api("/api/profile",{method:"POST",body:JSON.stringify({country:$("country").value,language:$("language").value})});$("profileMsg").textContent="Profil mis à jour.";await loadMe();await loadMissions()}catch(e){notify(e.message)}};
-$("withdrawBtn").onclick=async()=>{try{const r=await api("/api/withdrawals",{method:"POST",body:JSON.stringify({points:Number($("withdrawPoints").value),payout_method:$("payoutMethod").value,demo_reference:$("payoutDetails").value})});notify("Demande de simulation enregistrée : #"+r.withdrawal_id+" — aucun paiement réel.");await loadWithdrawals()}catch(e){notify(e.message)}};
-(async()=>{if(!initData){$("missions").innerHTML='<div class="empty">Cette mini-application doit être ouverte depuis le bot Telegram.</div>';return}try{await loadMe();await loadMissions()}catch(e){$("missions").innerHTML='<div class="empty">Connexion impossible : '+e.message+'</div>'}})();
-</script></body></html>
+
+let activeCategory="visit";
+let activeTier="free";
+let refreshAt=null;
+let countdownTimer=null;
+
+function money(n){
+ return Number(n||0).toFixed(2).replace(".",",");
+}
+
+function notify(msg){
+ if(tg?.showAlert)tg.showAlert(msg);
+ else alert(msg);
+}
+
+async function api(path,opts={}){
+ const r=await fetch(path,{
+  ...opts,
+  headers:{...headers,...(opts.headers||{})}
+ });
+ const d=await r.json();
+ if(!r.ok)throw new Error(d.error||"Erreur");
+ return d;
+}
+
+function tab(name){
+ ["missions","wallet","vip","profile"].forEach(x=>{
+  $(x+"View").classList.toggle("hidden",x!==name);
+ });
+
+ document.querySelectorAll("[data-tab]").forEach(b=>{
+  b.classList.toggle("active",b.dataset.tab===name);
+ });
+
+ if(name==="wallet")loadWithdrawals();
+}
+
+document.querySelectorAll("[data-tab]").forEach(b=>{
+ b.addEventListener("click",()=>tab(b.dataset.tab));
+});
+
+function setFilter(category,tier="free"){
+ activeCategory=category;
+ activeTier=tier;
+
+ document.querySelectorAll("[data-category]").forEach(b=>{
+  const selected=
+   b.dataset.category===category &&
+   (category==="discovery" || (b.dataset.tier||"free")===tier);
+
+  b.classList.toggle("selected",selected);
+  b.classList.toggle("secondary",!selected);
+ });
+
+ loadMissions();
+}
+
+document.querySelectorAll("[data-category]").forEach(b=>{
+ b.addEventListener("click",()=>setFilter(b.dataset.category,b.dataset.tier||"free"));
+});
+
+function startCountdown(timestamp){
+ if(!timestamp)return;
+
+ refreshAt=Number(timestamp)*1000;
+
+ if(countdownTimer)clearInterval(countdownTimer);
+
+ const tick=()=>{
+  const left=Math.max(0,refreshAt-Date.now());
+
+  const h=String(Math.floor(left/3600000)).padStart(2,"0");
+  const m=String(Math.floor(left%3600000/60000)).padStart(2,"0");
+  const s=String(Math.floor(left%60000/1000)).padStart(2,"0");
+
+  $("countdown").textContent=
+   left ? `Renouvellement ${h}:${m}:${s}` : "Renouvellement…";
+
+  if(left===0){
+   clearInterval(countdownTimer);
+   loadMissions();
+  }
+ };
+
+ tick();
+ countdownTimer=setInterval(tick,1000);
+}
+ async function loadMe(){
+ const d=await api("/api/me");
+
+ $("points").textContent=Number(d.points).toLocaleString("fr-FR");
+ $("euros").textContent=money(d.euros);
+ $("walletEuros").textContent=money(d.euros);
+
+ $("country").value=d.user.country;
+ $("language").value=d.user.language;
+
+ $("countryLabel").textContent=({
+  FR:"🇫🇷 France",
+  BE:"🇧🇪 Belgique",
+  ES:"🇪🇸 Espagne",
+  DE:"🇩🇪 Allemagne"
+ })[d.user.country]||d.user.country;
+
+ $("memberTag").textContent=(d.user.membership||"free").toUpperCase();
+
+ $("greeting").textContent=
+  "Bienvenue "+(d.user.first_name||"sur CashRadar");
+
+ $("vipStatus").textContent=
+  d.user.membership==="vip"
+   ? "Ton accès VIP est actif."
+   : "Ton compte est en formule gratuite. L'accès aux missions VIP est réservé aux membres VIP.";
+}
+
+function missionStatus(m){
+ if(m.completed||m.status==="completed"||m.claimed)return "completed";
+ if(m.started||m.status==="started"||m.status==="pending")return "started";
+ return "todo";
+}
+
+function makeMissionCard(m){
+ const card=document.createElement("article");
+ card.className="card mission-card";
+
+ const top=document.createElement("div");
+ top.className="mission-top";
+
+ const left=document.createElement("div");
+ left.style.display="flex";
+ left.style.gap="10px";
+
+ const ico=document.createElement("div");
+ ico.className="mission-icon";
+ ico.textContent=({
+  YouTube:"▶️",
+  Telegram:"✈️",
+  Snapchat:"👻",
+  Instagram:"📸",
+  TikTok:"🎵"
+ })[m.platform]||"🔗";
+
+ const info=document.createElement("div");
+
+ const title=document.createElement("div");
+ title.className="mission-title";
+ title.textContent=m.title;
+
+ const desc=document.createElement("p");
+ desc.className="mission-desc";
+ desc.textContent=m.description||"Suis les consignes de cette mission.";
+
+ info.append(title,desc);
+ left.append(ico,info);
+ top.append(left);
+
+ const status=missionStatus(m);
+ const pill=document.createElement("span");
+ pill.className="pill "+(status==="completed"?"done":status==="started"?"pending":"");
+ pill.textContent=
+  status==="completed"?"Terminée":
+  status==="started"?"En attente":"À faire";
+
+ top.append(pill);
+
+ const row=document.createElement("div");
+ row.className="row";
+
+ const reward=document.createElement("span");
+ reward.className="points";
+ reward.textContent="+"+Number(m.points||1)+" point";
+
+ const platform=document.createElement("span");
+ platform.className="pill"+(m.tier==="vip"?" vip":"");
+ platform.textContent=m.platform||"Partenaire";
+
+ row.append(reward,platform);
+ card.append(top,row);
+
+ const action=document.createElement("button");
+ action.className="btn";
+
+ if(status==="completed"){
+  action.textContent="Mission terminée";
+  action.disabled=true;
+ }else if(status==="started"){
+  action.textContent="J'ai effectué la mission";
+  action.onclick=()=>completeMission(m,action);
+ }else{
+  action.textContent="Ouvrir la mission";
+  action.onclick=()=>startMission(m,action);
+ }
+
+ card.append(action);
+
+ if(m.category==="discovery"||activeCategory==="discovery"){
+  const note=document.createElement("p");
+  note.className="small";
+  note.textContent="Récompense unique : cette découverte ne rapporte son point qu'une seule fois.";
+  card.append(note);
+ }
+
+ return card;
+}
+
+async function startMission(m,button){
+ let popup=null;
+
+ try{
+  popup=window.open("about:blank","_blank");
+  button.disabled=true;
+  button.textContent="Préparation…";
+
+  const result=await api("/api/visits/start",{
+   method:"POST",
+   body:JSON.stringify({mission_id:m.id})
+  });
+
+  if(popup&&result.partner_url){
+   popup.location.href=result.partner_url;
+  }else if(result.partner_url){
+   window.location.href=result.partner_url;
+   return;
+  }
+
+  button.textContent="J'ai effectué la mission";
+  button.disabled=false;
+  button.onclick=()=>completeMission(m,button);
+
+  await loadMissions();
+
+ }catch(e){
+  if(popup)popup.close();
+
+  button.disabled=false;
+  button.textContent="Ouvrir la mission";
+
+  notify(
+   e.message==="daily_mission_limit_reached"
+    ?"Tu as atteint ta limite de missions pour cette période.":
+   e.message==="discovery_already_completed"
+    ?"Cette découverte a déjà été récompensée.":
+   e.message==="visit_already_claimed_today"
+    ?"Cette mission a déjà été prise en compte.":
+   e.message
+  );
+ }
+}
+
+async function completeMission(m,button){
+ try{
+  button.disabled=true;
+  button.textContent="Confirmation…";
+
+  const result=await api("/api/visits/complete",{
+   method:"POST",
+   body:JSON.stringify({mission_id:m.id})
+  });
+
+  notify(
+   result.credited_points
+    ? `+${result.credited_points} point ajouté !`
+    : "Mission confirmée."
+  );
+
+  await loadMe();
+  await loadMissions();
+
+ }catch(e){
+  button.disabled=false;
+  button.textContent="J'ai effectué la mission";
+
+  notify(
+   e.message==="return_too_fast"
+    ?"Attends quelques secondes après l'ouverture du lien puis réessaie."
+    :e.message
+  );
+ }
+}
+
+async function loadMissions(){
+ const box=$("missions");
+ box.innerHTML='<div class="empty">Chargement des missions…</div>';
+ $("quota").textContent="";
+
+ const params=new URLSearchParams({category:activeCategory});
+
+ if(activeCategory==="visit"){
+  params.set("tier",activeTier);
+ }
+
+ try{
+  const d=await api("/api/visits?"+params.toString());
+
+  box.innerHTML="";
+
+  if(d.next_refresh_at){
+   startCountdown(d.next_refresh_at);
+  }
+
+  if(activeCategory==="discovery"){
+   $("missionIntro").textContent=
+    "Les 5 découvertes Meroko — une récompense par vidéo, une seule fois.";
+
+   $("quota").textContent=
+    "Ces cinq missions restent dans le même ordre et ne sont récompensées qu'une fois.";
+
+  }else if(activeTier==="vip"){
+   $("missionIntro").textContent="Tes missions réservées aux membres VIP.";
+
+   $("quota").textContent=
+    `${d.used_today||0}/${d.daily_limit||41} récompenses utilisées — ${d.remaining??0} restantes.`;
+
+  }else{
+   $("missionIntro").textContent="Tes missions gratuites du jour.";
+
+   $("quota").textContent=
+    `${d.used_today||0}/${d.daily_limit||15} récompenses utilisées — ${d.remaining??0} restantes.`;
+  }
+
+  const rows=d.missions||[];
+
+  if(!rows.length){
+   const e=document.createElement("div");
+   e.className="empty";
+
+   e.textContent=
+    activeCategory==="discovery"
+     ?"Les découvertes apparaîtront ici."
+     :"Aucune mission disponible dans cette catégorie pour le moment.";
+
+   box.append(e);
+   return;
+  }
+
+  rows.forEach(m=>box.append(makeMissionCard(m)));
+
+ }catch(e){
+  box.innerHTML="";
+
+  const err=document.createElement("div");
+  err.className="empty";
+  err.textContent="Impossible de charger les missions : "+e.message;
+
+  box.append(err);
+ }
+}
+
+async function loadWithdrawals(){
+ try{
+  const rows=await api("/api/withdrawals");
+  const box=$("withdrawals");
+  box.innerHTML="";
+
+  if(!rows.length){
+   const e=document.createElement("div");
+   e.className="empty";
+   e.textContent="Aucune demande pour le moment.";
+   box.append(e);
+   return;
+  }
+
+  rows.forEach(x=>{
+   const c=document.createElement("div");
+   c.className="card";
+   c.textContent=`${x.points} points — ${x.status}`;
+   box.append(c);
+  });
+
+ }catch(e){
+  $("withdrawals").textContent=e.message;
+ }
+}
+
+$("refresh").onclick=async()=>{
+ try{
+  await loadMe();
+  await loadMissions();
+ }catch(e){
+  notify(e.message);
+ }
+};
+
+$("goVipMissions").onclick=()=>{
+ tab("missions");
+ setFilter("visit","vip");
+};
+
+$("saveProfile").onclick=async()=>{
+ try{
+  await api("/api/profile",{
+   method:"POST",
+   body:JSON.stringify({
+    country:$("country").value,
+    language:$("language").value
+   })
+  });
+
+  $("profileMsg").textContent="Profil mis à jour.";
+
+  await loadMe();
+  await loadMissions();
+
+ }catch(e){
+  notify(e.message);
+ }
+};
+
+$("withdrawBtn").onclick=async()=>{
+ try{
+  const r=await api("/api/withdrawals",{
+   method:"POST",
+   body:JSON.stringify({
+    points:Number($("withdrawPoints").value),
+    payout_method:$("payoutMethod").value,
+    demo_reference:$("payoutDetails").value
+   })
+  });
+
+  notify(
+   "Demande enregistrée : #"+r.withdrawal_id+
+   ". Aucun paiement n'est effectué automatiquement."
+  );
+
+  await loadWithdrawals();
+
+ }catch(e){
+  notify(e.message);
+ }
+};
+
+(async()=>{
+ if(!initData){
+  $("missions").innerHTML=
+   '<div class="empty">Cette mini-application doit être ouverte depuis le bot Telegram.</div>';
+  return;
+ }
+
+ try{
+  await loadMe();
+  await loadMissions();
+
+ }catch(e){
+  $("missions").innerHTML=
+   '<div class="empty">Connexion impossible : '+e.message+'</div>';
+ }
+})();
+</script>
+</body>
+</html>
