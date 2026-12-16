@@ -727,7 +727,10 @@ async function handle(request, env) {
       rewarded_referrals: Number(counts?.rewarded_referrals || 0),
       reward_each_euros: 50,
       referral_euros: (await referralEuroBalance(env, userId) / 100).toFixed(2)
-    });  if (path === "/api/referral/apply" && method === "POST") {
+    });
+  }
+
+  if (path === "/api/referral/apply" && method === "POST") {
     let body;
     try {
       body = await request.json();
