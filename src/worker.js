@@ -625,7 +625,60 @@ async function handle(request, env) {
         note: "Le changement de statut ne déclenche aucun paiement."
       });
     }
+    // =======================================================
+    // GESTION ADMINISTRATEUR DES RETRAITS DE PARRAINAGE
+    // =======================================================
 
+    if (path === "/api/admin/referral-withdrawals" && method === "GET") {
+      const rows = await env.DB.prepare(`
+        SELECT
+          id,
+          telegram_id,
+          amount_cents,
+          payout_method,
+          payout_details,
+          status,
+          created_at
+        FROM referral_withdrawals
+        ORDER BY id DESC
+        LIMIT 200
+      `).all();
+
+      return json(rows.results || []);
+    }
+
+    const referralWithdrawalStatus = path.match(
+      /^\/api\/admin\/referral-withdrawals\/(\d+)\/status$/
+    );
+
+    if (referralWithdrawalStatus && method === "POST") {
+      let body;
+
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "invalid_json" }, 400);
+      }
+
+      if (!["approved", "rejected", "paid"].includes(body.status)) {
+        return json({ error: "invalid_status" }, 400);
+      }
+
+      const result = await env.DB.prepare(`
+        UPDATE referral_withdrawals
+        SET status=?
+        WHERE id=?
+      `).bind(
+        body.status,
+        Number(referralWithdrawalStatus[1])
+      ).run();
+
+      return json({
+        ok: true,
+        changed: result.meta.changes || 0,
+        note: "Statut modifié. Aucun paiement automatique n'est effectué."
+      });
+    }
     return json({ error: "admin_route_not_found" }, 404);
   }
 
