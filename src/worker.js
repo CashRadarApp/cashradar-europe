@@ -449,8 +449,19 @@ async function handle(request, env) {
   }
 
   if (path.startsWith("/api/admin/")) {
-    if (!isAdmin(request, env)) {
+    let adminTelegramId;
+
+    try {
+      adminTelegramId = await requireUser(request, env);
+    } catch {
       return json({ error: "admin_unauthorized" }, 401);
+    }
+
+    if (
+      !env.ADMIN_TELEGRAM_ID ||
+      String(adminTelegramId) !== String(env.ADMIN_TELEGRAM_ID)
+    ) {
+      return json({ error: "admin_forbidden" }, 403);
     }
 
     if (path === "/api/admin/missions" && method === "GET") {
