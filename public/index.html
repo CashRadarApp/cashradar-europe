@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="fr">
 <head>
@@ -431,10 +432,6 @@ function makeMissionCard(m){
  return card;
 }
 
-/*
- * Ouvre la destination sans créer de fenêtre about:blank.
- * Dans Telegram, openLink conserve la mini-application dans Telegram.
- */
 function openMissionDestination(destination){
  let url;
  try{
@@ -831,11 +828,15 @@ $("goVipMissions").onclick = ()=>{
  setFilter("visit","vip");
 };
 
+/* Bouton VIP : ouvre directement le lien demandé */
 $("joinVipButton").onclick = ()=>{
- const message = "Bonjour, je veux faire de la monnaie.";
- const link = "https://t.me/Lionpronoofficie?text="+encodeURIComponent(message);
- if(tg?.openTelegramLink) tg.openTelegramLink(link);
- else window.open(link,"_blank","noopener");
+ const link = "https://t.me/Lionpronoofficie";
+
+ if(tg?.openTelegramLink){
+  tg.openTelegramLink(link);
+ }else{
+  window.open(link,"_blank","noopener,noreferrer");
+ }
 };
 
 $("saveProfile").onclick = async()=>{
