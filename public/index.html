@@ -1,127 +1,983 @@
 <!doctype html>
 <html lang="fr">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#10251d"><title>CashRadar Europe</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<style>
-:root{color-scheme:dark;--bg:#0b1511;--panel:#14251d;--panel2:#1d3428;--green:#32c477;--muted:#a9bcb0;--line:#294236}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4faf6;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
-main{max-width:560px;margin:auto;padding:16px 14px 100px}.hero{background:linear-gradient(135deg,#173b2a,#10251d);border:1px solid #2a503b;border-radius:22px;padding:20px;margin:6px 0 16px}
-.brand{font-size:22px;font-weight:800}.muted{color:var(--muted);font-size:13px}.balance{font-size:34px;font-weight:800;margin:8px 0 0}.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.stat,.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}.tabs{position:fixed;bottom:0;left:0;right:0;background:#101e17;border-top:1px solid var(--line);display:flex;justify-content:center;gap:3px;padding:7px 4px calc(7px + env(safe-area-inset-bottom));z-index:5;overflow-x:auto}.tabs button{flex:1;min-width:61px;max-width:105px;background:transparent;color:var(--muted);border:0;padding:8px 2px;border-radius:12px;font-size:11px}.tabs button.active{background:var(--panel2);color:#fff}.btn{background:var(--green);color:#062012;border:0;border-radius:12px;padding:12px 14px;font-weight:750;width:100%;margin-top:10px}.btn.secondary{background:var(--panel2);color:#eaf7ef;border:1px solid var(--line)}.btn:disabled{opacity:.55}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.pill{font-size:11px;padding:5px 8px;border-radius:20px;background:#1e4732;color:#8ee4b1}.pill.vip{background:#45371a;color:#f5d58a}.points{color:#69dfa0;font-weight:800}.field,select{width:100%;background:#0d1b14;border:1px solid var(--line);border-radius:10px;padding:11px;color:#fff;margin-top:6px}.hidden{display:none}.notice{background:#392f18;color:#f2d89a;padding:11px;border-radius:12px;font-size:12px;margin:12px 0}.list{display:grid;gap:10px}h2{font-size:18px;margin:20px 0 10px}.empty{color:var(--muted);padding:20px;text-align:center}.small{font-size:12px;color:var(--muted);line-height:1.5}a{color:#83e5ac;word-break:break-all}
-</style></head>
-<body><main>
-<section class="hero">
- <div class="row"><div class="brand">💸 CashRadar Europe</div><span class="pill" id="memberTag">FREE</span></div>
- <div class="muted" id="greeting">Ton espace missions</div>
- <div class="balance"><span id="points">—</span> <span style="font-size:15px">points</span></div>
- <div class="muted">Solde indicatif : <strong id="euros">—</strong> €</div>
- <div class="stats"><div class="stat"><div class="muted">Pays</div><strong id="countryLabel">—</strong></div><div class="stat"><div class="muted">Conversion</div><strong>1 point = 2,50 €</strong></div></div>
-</section>
-<div class="notice">Chaque visite rémunérée ou découverte validée rapporte 1 point (valeur affichée : 2,50 €). Le clic et le retour ne vérifient pas un like, un abonnement, un partage ou un visionnage. Les retraits sont actuellement simulés.</div>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#0a0f0d">
+  <title>CashRadar Europe</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #070b09;
+      --surface: #0f1612;
+      --surface2: #162019;
+      --surface3: #1c2a21;
+      --border: rgba(255,255,255,0.06);
+      --border2: rgba(255,255,255,0.1);
+      --text: #f2f7f4;
+      --text2: #9bb0a4;
+      --text3: #6b8074;
+      --accent: #2dd67b;
+      --accent2: #1fa85c;
+      --accent-soft: rgba(45, 214, 123, 0.12);
+      --gold: #e8b84a;
+      --gold-soft: rgba(232, 184, 74, 0.12);
+      --danger: #ef5555;
+      --danger-soft: rgba(239, 85, 85, 0.12);
+      --radius: 16px;
+      --radius-sm: 12px;
+      --shadow: 0 4px 24px rgba(0,0,0,0.35);
+    }
 
-<section id="missionsView"><div class="row"><h2>Missions partenaires</h2><button class="btn secondary" style="width:auto;margin:0" id="refresh">Actualiser</button></div><div id="missions" class="list"><div class="empty">Chargement…</div></div></section>
-<section id="visitsView" class="hidden"><div class="row"><h2>Visites rémunérées</h2><button class="btn secondary" style="width:auto;margin:0" id="refreshVisits">Actualiser</button></div><p class="small">Ouvre le lien, reviens dans CashRadar et réclame ton point. Aucune action sociale n'est vérifiée.</p><div id="visitsList" class="list"></div></section>
-<section id="discoveryView" class="hidden"><div class="row"><h2>Découverte</h2><button class="btn secondary" style="width:auto;margin:0" id="refreshDiscovery">Actualiser</button></div><p class="small">Découvre les vidéos puis reviens réclamer ton point. Aucun like, abonnement ou partage n'est demandé.</p><div id="discoveryList" class="list"></div></section>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      font-size: 15px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
 
-<section id="walletView" class="hidden"><h2>Mon portefeuille</h2><div class="card"><div class="muted">Solde disponible</div><div class="balance"><span id="walletEuros">0,00</span> €</div><p class="small">Seuil de simulation : 800 points (2 000 €). Aucun paiement réel n'est effectué.</p></div><h2>Demander un retrait</h2><div class="card"><label>Nombre de points<input id="withdrawPoints" class="field" type="number" min="800" step="1" placeholder="800"></label><label>Moyen de simulation<select id="payoutMethod" class="field"><option value="paypal_demo">PayPal (démo)</option><option value="bank_demo">Virement bancaire (démo)</option></select></label><label>Référence fictive<input id="payoutDetails" class="field" placeholder="DEMO-TEST-1234"></label><button class="btn" id="withdrawBtn">Envoyer la demande</button><p class="small">Simulation uniquement : aucun paiement réel. Ne saisis aucune vraie coordonnée bancaire ou PayPal.</p></div><h2>Historique des retraits</h2><div id="withdrawals" class="list"></div></section>
-<section id="vipView" class="hidden"><h2>👑 CashRadar VIP</h2><div class="card"><span class="pill vip">PREMIUM</span><h2>Plus d'outils, pas de gains garantis</h2><p class="muted">Sélections premium, guides détaillés et alertes prioritaires. Les missions VIP restent soumises aux conditions des campagnes.</p><p>Jusqu’à 41 missions par période de 24 heures, contre 15 en gratuit. Le statut VIP est activé uniquement par un administrateur.</p><p><strong>L’achat VIP n’est pas encore activé.</strong></p><button class="btn secondary" disabled>Abonnement bientôt disponible</button></div></section>
-<section id="profileView" class="hidden"><h2>Mon profil</h2><div class="card"><label>Pays<select id="country" class="field"><option value="FR">🇫🇷 France</option><option value="BE">🇧🇪 Belgique</option><option value="ES">🇪🇸 Espagne</option><option value="DE">🇩🇪 Allemagne</option></select></label><label>Langue<select id="language" class="field"><option value="fr">Français</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option></select></label><button class="btn" id="saveProfile">Enregistrer</button><p class="small" id="profileMsg"></p></div></section>
-</main>
-<nav class="tabs">
-<button class="active" data-tab="missions">🏠<br>Missions</button>
-<button data-tab="visits">🔗<br>Visites</button>
-<button data-tab="discovery">▶️<br>Découverte</button>
-<button data-tab="wallet">👛<br>Portefeuille</button>
-<button data-tab="vip">👑<br>VIP</button>
-<button data-tab="profile">👤<br>Profil</button>
-</nav>
+    .app {
+      max-width: 480px;
+      margin: 0 auto;
+      min-height: 100vh;
+      padding-bottom: 88px;
+      position: relative;
+    }
+
+    .header {
+      position: relative;
+      padding: 20px 20px 28px;
+      background: linear-gradient(165deg, #122019 0%, #0a100d 60%, var(--bg) 100%);
+      overflow: hidden;
+    }
+    .header::before {
+      content: "";
+      position: absolute;
+      top: -80px; right: -60px;
+      width: 220px; height: 220px;
+      background: radial-gradient(circle, rgba(45,214,123,0.15) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 20px;
+      position: relative;
+      z-index: 1;
+    }
+    .brand {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text3);
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      letter-spacing: 0.03em;
+    }
+    .badge.vip {
+      background: var(--gold-soft);
+      color: var(--gold);
+    }
+    .user-name {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 2px;
+      position: relative;
+      z-index: 1;
+    }
+    .user-meta {
+      font-size: 13px;
+      color: var(--text2);
+      margin-bottom: 22px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .balances {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 10px;
+      position: relative;
+      z-index: 1;
+    }
+    .balance-main {
+      background: linear-gradient(145deg, #1a2e24, #132019);
+      border: 1px solid rgba(45,214,123,0.18);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .balance-main .label {
+      font-size: 12px;
+      color: var(--text2);
+      margin-bottom: 6px;
+    }
+    .balance-main .value {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+    .balance-main .sub {
+      font-size: 13px;
+      color: var(--accent);
+      margin-top: 4px;
+      font-weight: 600;
+    }
+    .balance-side {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .balance-side .label {
+      font-size: 12px;
+      color: var(--text2);
+      margin-bottom: 6px;
+    }
+    .balance-side .value {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .content {
+      padding: 8px 16px 0;
+    }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 20px 0 12px 4px;
+    }
+
+    .quota {
+      font-size: 13px;
+      color: var(--text2);
+      margin: -4px 0 14px 4px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 10px;
+      transition: border-color 0.15s;
+    }
+    .card:active { border-color: var(--border2); }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 650;
+      line-height: 1.3;
+    }
+    .pill {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .pill.vip {
+      background: var(--gold-soft);
+      color: var(--gold);
+    }
+    .card-desc {
+      font-size: 13px;
+      color: var(--text2);
+      margin-bottom: 12px;
+      line-height: 1.4;
+    }
+    .card-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .card-reward {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .card-reward span {
+      font-weight: 500;
+      color: var(--text3);
+      font-size: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: var(--accent);
+      color: #04150c;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+      white-space: nowrap;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .btn-full {
+      width: 100%;
+      padding: 14px;
+      border-radius: 12px;
+      font-size: 15px;
+      margin-top: 8px;
+    }
+    .btn-secondary {
+      background: var(--surface3);
+      color: var(--text);
+      border: 1px solid var(--border2);
+    }
+    .btn-sm {
+      padding: 7px 12px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+    .btn-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid rgba(239,85,85,0.2);
+    }
+
+    .form-group {
+      margin-bottom: 14px;
+    }
+    .form-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text2);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    input, select, textarea {
+      width: 100%;
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      font-size: 15px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s;
+      -webkit-appearance: none;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: rgba(45,214,123,0.4);
+    }
+    textarea { resize: vertical; min-height: 80px; }
+    select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='%239bb0a4'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 14px center;
+      padding-right: 36px;
+    }
+
+    .toast {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-120%);
+      max-width: 90%;
+      width: max-content;
+      padding: 12px 20px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      z-index: 100;
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: var(--shadow);
+      text-align: center;
+    }
+    .toast.show { transform: translateX(-50%) translateY(0); }
+    .toast.info {
+      background: var(--surface3);
+      color: var(--text);
+      border: 1px solid var(--border2);
+    }
+    .toast.success {
+      background: #143525;
+      color: var(--accent);
+      border: 1px solid rgba(45,214,123,0.3);
+    }
+    .toast.error {
+      background: #2a1515;
+      color: var(--danger);
+      border: 1px solid rgba(239,85,85,0.3);
+    }
+
+    .empty {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--text3);
+    }
+    .empty-icon {
+      font-size: 36px;
+      margin-bottom: 12px;
+      opacity: 0.5;
+    }
+    .empty p {
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .code-box {
+      background: var(--surface2);
+      border: 1px dashed var(--border2);
+      border-radius: var(--radius-sm);
+      padding: 18px;
+      text-align: center;
+      margin-bottom: 12px;
+    }
+    .code-box .code {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: var(--accent);
+      font-family: "SF Mono", "Fira Code", monospace;
+    }
+
+    .history-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .history-item:last-child { border-bottom: none; }
+    .status {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+    }
+    .status.pending { background: var(--gold-soft); color: var(--gold); }
+    .status.approved { background: var(--accent-soft); color: var(--accent); }
+    .status.rejected { background: var(--danger-soft); color: var(--danger); }
+    .status.paid { background: var(--accent-soft); color: var(--accent); }
+
+    .admin-stat {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .admin-stat-card {
+      background: var(--surface2);
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      text-align: center;
+    }
+    .admin-stat-card .num {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--accent);
+    }
+    .admin-stat-card .lbl {
+      font-size: 11px;
+      color: var(--text3);
+      margin-top: 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .admin-row {
+      font-size: 12px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      color: var(--text2);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .admin-row:last-child { border-bottom: none; }
+
+    .bottom-nav {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      background: rgba(10, 15, 13, 0.92);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      z-index: 50;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    }
+    .bottom-nav-inner {
+      display: flex;
+      width: 100%;
+      max-width: 480px;
+      gap: 2px;
+    }
+    .nav-btn {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      background: none;
+      border: none;
+      color: var(--text3);
+      padding: 8px 4px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      border-radius: 10px;
+      transition: color 0.15s, background 0.15s;
+    }
+    .nav-btn svg {
+      width: 22px;
+      height: 22px;
+      stroke-width: 1.8;
+    }
+    .nav-btn.active {
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .nav-btn.hidden { display: none; }
+
+    .view { display: none; }
+    .view.active { display: block; }
+
+    .quiz-options {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 12px 0;
+    }
+    .quiz-options label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: border-color 0.15s;
+    }
+    .quiz-options input { width: auto; margin: 0; accent-color: var(--accent); }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div id="toast" class="toast"></div>
+
+  <div class="header">
+    <div class="header-top">
+      <div class="brand">CashRadar</div>
+      <div id="memberBadge" class="badge">FREE</div>
+    </div>
+    <div class="user-name" id="userName">…</div>
+    <div class="user-meta" id="userMeta">Connexion en cours</div>
+    <div class="balances">
+      <div class="balance-main">
+        <div class="label">Tes points</div>
+        <div class="value" id="points">—</div>
+        <div class="sub" id="pointsEuro">— €</div>
+      </div>
+      <div class="balance-side">
+        <div class="label">Parrainage</div>
+        <div class="value" id="refEuro">— €</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="content">
+    <div id="view-missions" class="view active">
+      <div class="section-title">Missions disponibles</div>
+      <div class="quota" id="quota"></div>
+      <div id="missionsList"></div>
+    </div>
+
+    <div id="view-vip" class="view">
+      <div class="section-title">Espace VIP</div>
+      <div id="vipContent"></div>
+    </div>
+
+    <div id="view-wallet" class="view">
+      <div class="section-title">Retrait de points</div>
+      <div class="card">
+        <div class="form-group">
+          <label class="form-label">Points (min. 800)</label>
+          <input id="withdrawPoints" type="number" min="800" step="1" placeholder="800">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Moyen de paiement</label>
+          <select id="payoutMethod">
+            <option>PayPal</option>
+            <option>Virement bancaire</option>
+            <option>Autre</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Coordonnées</label>
+          <textarea id="payoutDetails" placeholder="Email PayPal ou IBAN…"></textarea>
+        </div>
+        <button class="btn btn-full" id="withdrawBtn">Demander le retrait</button>
+      </div>
+      <div class="section-title">Historique points</div>
+      <div class="card" id="withdrawHistory">
+        <div class="empty"><p>Aucun retrait</p></div>
+      </div>
+      <div class="section-title">Retrait euros parrainage</div>
+      <div class="card">
+        <div class="form-group">
+          <label class="form-label">Montant (€)</label>
+          <input id="refAmount" type="number" min="0.01" step="0.01" placeholder="10.00">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Moyen de paiement</label>
+          <select id="refMethod">
+            <option>PayPal</option>
+            <option>Virement bancaire</option>
+            <option>Autre</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Coordonnées</label>
+          <textarea id="refDetails" placeholder="Email PayPal ou IBAN…"></textarea>
+        </div>
+        <button class="btn btn-full" id="refWithdrawBtn">Demander le retrait</button>
+      </div>
+    </div>
+
+    <div id="view-referral" class="view">
+      <div class="section-title">Ton code</div>
+      <div class="card">
+        <div class="code-box">
+          <div class="code" id="myCode">————</div>
+        </div>
+        <button class="btn btn-full btn-secondary" id="copyCode">Copier le code</button>
+        <p style="text-align:center;margin-top:12px;font-size:13px;color:var(--text2)" id="refStats"></p>
+      </div>
+      <div class="section-title">Activer un code</div>
+      <div class="card">
+        <div class="form-group">
+          <label class="form-label">Code reçu</label>
+          <input id="applyCode" maxlength="20" placeholder="Ex: A1B2C3D4E5F6" style="text-transform:uppercase;letter-spacing:0.08em;text-align:center;font-weight:700">
+        </div>
+        <button class="btn btn-full" id="applyCodeBtn">Activer</button>
+        <p style="margin-top:12px;font-size:13px;color:var(--text3);text-align:center">
+          50 € pour toi + 50 € pour ton parrain
+        </p>
+      </div>
+    </div>
+
+    <div id="view-profile" class="view">
+      <div class="section-title">Paramètres</div>
+      <div class="card">
+        <div class="form-group">
+          <label class="form-label">Pays</label>
+          <select id="country">
+            <option value="FR">France</option>
+            <option value="BE">Belgique</option>
+            <option value="ES">Espagne</option>
+            <option value="DE">Allemagne</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Langue</label>
+          <select id="language">
+            <option value="fr">Français</option>
+            <option value="en">English</option>
+            <option value="es">Español</option>
+            <option value="de">Deutsch</option>
+          </select>
+        </div>
+        <button class="btn btn-full" id="saveProfile">Enregistrer</button>
+      </div>
+    </div>
+
+    <div id="view-admin" class="view">
+      <div class="section-title">Administration</div>
+      <div class="admin-stat" id="adminStats"></div>
+      <div class="card">
+        <div class="form-group">
+          <label class="form-label">Passer en VIP</label>
+          <input id="vipTelegramId" placeholder="Telegram ID">
+        </div>
+        <button class="btn btn-full" id="setVipBtn">Confirmer VIP</button>
+      </div>
+      <div class="section-title">Utilisateurs</div>
+      <div class="card" id="adminUsers"></div>
+      <div class="section-title">Missions</div>
+      <div class="card" id="adminMissions"></div>
+      <div class="section-title">Retraits points</div>
+      <div class="card" id="adminWithdrawals"></div>
+      <div class="section-title">Retraits euros</div>
+      <div class="card" id="adminRefWithdrawals"></div>
+    </div>
+  </div>
+
+  <nav class="bottom-nav">
+    <div class="bottom-nav-inner">
+      <button class="nav-btn active" data-view="missions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+        Missions
+      </button>
+      <button class="nav-btn" data-view="vip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+        VIP
+      </button>
+      <button class="nav-btn" data-view="wallet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12V7H5a2 2 0 010-4h14v4M3 5v14a2 2 0 002 2h16v-5M18 12a2 2 0 100 4h4v-4h-4z"/></svg>
+        Wallet
+      </button>
+      <button class="nav-btn" data-view="referral">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+        Parrainage
+      </button>
+      <button class="nav-btn" data-view="profile">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8z"/></svg>
+        Profil
+      </button>
+      <button class="nav-btn hidden" data-view="admin" id="adminNav">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+        Admin
+      </button>
+    </div>
+  </nav>
+</div>
+
 <script>
-const tg=window.Telegram?.WebApp; tg?.ready(); tg?.expand();
-const initData=tg?.initData||"";
-const headers={"content-type":"application/json","authorization":"tma "+initData};
-const $=id=>document.getElementById(id);
-function money(n){return Number(n||0).toFixed(2).replace(".",",")}
-async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{...headers,...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Erreur");return d}
-function notify(msg){if(tg?.showAlert)tg.showAlert(msg);else alert(msg)}
-function tab(name){
- ["missions","visits","discovery","wallet","vip","profile"].forEach(x=>$(x+"View").classList.toggle("hidden",x!==name));
- document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===name));
- if(name==="wallet")loadWithdrawals();
- if(name==="visits")loadVisits("visit");
- if(name==="discovery")loadVisits("discovery");
+const tg = window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
+tg?.setHeaderColor?.("#0a0f0d");
+tg?.setBackgroundColor?.("#070b09");
+
+const initData = tg?.initData || "";
+const $ = id => document.getElementById(id);
+let me = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: {
+      ...(opts.headers || {}),
+      authorization: "tma " + initData,
+      "content-type": "application/json"
+    }
+  });
+  let d;
+  try { d = await r.json(); } catch { throw Error("Réponse illisible"); }
+  if (!r.ok) throw Error(d.error || "Erreur serveur");
+  return d;
 }
-document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>tab(b.dataset.tab)));
-async function loadMe(){
- const d=await api("/api/me");
- $("points").textContent=Number(d.points).toLocaleString("fr-FR");
- $("euros").textContent=money(d.euros);$("walletEuros").textContent=money(d.euros);
- $("country").value=d.user.country;$("language").value=d.user.language;
- $("countryLabel").textContent=({FR:"🇫🇷 France",BE:"🇧🇪 Belgique",ES:"🇪🇸 Espagne",DE:"🇩🇪 Allemagne"})[d.user.country];
- $("memberTag").textContent=d.user.membership.toUpperCase();
- $("greeting").textContent="Bienvenue "+(d.user.first_name||"sur CashRadar");
+
+function toast(text, type = "info") {
+  const el = $("toast");
+  el.textContent = text;
+  el.className = "toast " + type + " show";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 3200);
 }
-async function loadMissions(){
- const box=$("missions");box.innerHTML='<div class="empty">Chargement…</div>';
- try{
-  const d=await api("/api/missions");const rows=d.missions||[];box.innerHTML="";
-  const quota=document.createElement("p");quota.className="small";quota.textContent=`Missions partenaires démarrées : ${d.used_today||0}/${d.daily_limit||15} (les visites et découvertes utilisent aussi ce plafond).`;box.append(quota);
-  if(!rows.length){const e=document.createElement("div");e.className="empty";e.textContent="Aucune mission partenaire active pour le moment.";box.append(e);return}
-  for(const m of rows){
-   const el=document.createElement("article");el.className="card";
-   const title=document.createElement("strong");title.textContent=m.title;
-   const desc=document.createElement("p");desc.className="muted";desc.textContent=m.description;
-   const row=document.createElement("div");row.className="row";
-   const pts=document.createElement("span");pts.className="points";pts.textContent="+"+Number(m.points).toLocaleString("fr-FR")+" pts";
-   const tag=document.createElement("span");tag.className="pill"+(m.tier==="vip"?" vip":"");tag.textContent=m.tier.toUpperCase();row.append(pts,tag);
-   const btn=document.createElement("button");btn.className="btn";btn.textContent="Commencer";
-   btn.onclick=async()=>{try{const r=await api("/api/missions/start",{method:"POST",body:JSON.stringify({mission_id:m.id})});window.open(r.partner_url,"_blank");notify("Mission démarrée. Les points seront crédités après confirmation authentifiée du partenaire.");}catch(e){notify(e.message)}};
-   el.append(title,desc,row,btn);box.append(el);
+
+function euro(v) {
+  return (Number(v) || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+}
+
+function switchView(name) {
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+  const view = $("view-" + name);
+  if (view) view.classList.add("active");
+  if (name === "admin") loadAdmin();
+  if (name === "wallet") loadWithdrawals();
+  if (name === "referral") loadReferral();
+  if (name === "vip") loadVip();
+  if (name === "missions") loadMissions();
+}
+
+document.querySelectorAll(".nav-btn").forEach(btn => {
+  btn.addEventListener("click", () => switchView(btn.dataset.view));
+});
+
+async function loadMe() {
+  me = await api("/api/me");
+  $("userName").textContent = me.first_name || "Utilisateur";
+  $("userMeta").textContent = me.country + " · " + (me.username ? "@" + me.username : "ID " + me.telegram_id);
+  $("points").textContent = Number(me.points).toLocaleString("fr-FR");
+  $("pointsEuro").textContent = euro(me.points_euros);
+  $("refEuro").textContent = euro(me.referral_euros);
+  $("country").value = me.country;
+  $("language").value = me.language || "fr";
+  const badge = $("memberBadge");
+  badge.textContent = me.membership.toUpperCase();
+  badge.classList.toggle("vip", me.membership === "vip");
+  if (me.telegram_id === "1825884250") $("adminNav").classList.remove("hidden");
+}
+
+async function loadMissions() {
+  const list = $("missionsList");
+  try {
+    const d = await api("/api/missions");
+    $("quota").textContent = (d.used_today || 0) + " / " + d.daily_limit + " aujourd'hui · " + d.remaining + " restantes";
+    if (!d.missions || !d.missions.length) {
+      list.innerHTML = '<div class="empty"><div class="empty-icon">📋</div><p>Aucune mission disponible<br>pour le moment</p></div>';
+      return;
+    }
+    list.innerHTML = d.missions.map(m =>
+      '<div class="card"><div class="card-header"><div class="card-title">' + esc(m.title) + '</div><span class="pill ' + (m.tier === "vip" ? "vip" : "") + '">' + m.tier + '</span></div><div class="card-desc">' + esc(m.description) + '</div><div class="card-footer"><div class="card-reward">' + m.points + ' pts <span>· ' + euro(m.points * 2) + '</span></div><button class="btn btn-sm" onclick="startMission(' + m.id + ', this)">Commencer</button></div></div>'
+    ).join("");
+  } catch (e) {
+    list.innerHTML = '<div class="empty"><p>' + esc(e.message) + '</p></div>';
   }
- }catch(e){box.innerHTML='<div class="empty">Ouvre cette application depuis Telegram pour te connecter.</div>'}
 }
-async function loadVisits(category){
- const box=$(category==="visit"?"visitsList":"discoveryList");box.innerHTML='<div class="empty">Chargement…</div>';
- try{
-  const d=await api("/api/visits?category="+category);box.innerHTML="";
-  const quota=document.createElement("p");quota.className="small";quota.textContent=`Missions utilisées sur 24 h : ${d.used_today}/${d.daily_limit} — restantes : ${d.remaining}`;box.append(quota);
-  if(!d.missions.length){const e=document.createElement("div");e.className="empty";e.textContent="Aucune campagne active dans cette catégorie pour le moment.";box.append(e);return}
-  for(const m of d.missions){
-   const card=document.createElement("article");card.className="card";
-   const title=document.createElement("strong");title.textContent=m.title;
-   const desc=document.createElement("p");desc.className="muted";desc.textContent=m.description;
-   const row=document.createElement("div");row.className="row";
-   const reward=document.createElement("span");reward.className="points";reward.textContent="+1 point";
-   const platform=document.createElement("span");platform.className="pill";platform.textContent=m.platform;row.append(reward,platform);
-   const open=document.createElement("button");open.className="btn";open.textContent="Visiter le lien";
-   open.onclick=async()=>{
-    // Ouvre une fenêtre immédiatement au clic pour éviter le blocage des popups iOS.
-    const popup=window.open("about:blank","_blank");
-    try{
-     const started=await api("/api/visits/start",{method:"POST",body:JSON.stringify({mission_id:m.id})});
-     if(popup)popup.location.href=started.partner_url;
-     else {window.location.href=started.partner_url;return;}
-     open.disabled=true;open.textContent="Lien ouvert";
-     const claim=document.createElement("button");claim.className="btn secondary";claim.textContent="Je suis revenu — réclamer 1 point";
-     claim.onclick=async()=>{
-      try{await api("/api/visits/complete",{method:"POST",body:JSON.stringify({claim_id:started.claim_id})});notify("1 point ajouté à ton portefeuille !");claim.disabled=true;claim.textContent="Point récupéré";await loadMe();await loadVisits(category);}
-      catch(err){notify(err.message==="return_too_fast"?"Attends quelques secondes après l'ouverture du lien puis réessaie.":err.message)}
-     };
-     card.append(claim);
-    }catch(err){if(popup)popup.close();notify(err.message)}
-   };
-   card.append(title,desc,row,open);box.append(card);
+
+async function startMission(id, btn) {
+  try {
+    btn.disabled = true;
+    const x = await api("/api/missions/start", { method: "POST", body: JSON.stringify({ mission_id: id }) });
+    window.open(x.url, "_blank", "noopener");
+    toast("Mission lancée — attends la confirmation partenaire", "success");
+    await loadMe();
+    await loadMissions();
+  } catch (e) {
+    toast(e.message, "error");
+    btn.disabled = false;
   }
- }catch(e){box.innerHTML='<div class="empty">Impossible de charger les campagnes : '+e.message+'</div>'}
 }
-async function loadWithdrawals(){try{const rows=await api("/api/withdrawals");$("withdrawals").innerHTML=rows.length?rows.map(x=>`<div class="card">${x.points} points — ${x.status}</div>`).join(""):'<div class="empty">Aucune demande.</div>'}catch(e){$("withdrawals").textContent=e.message}}
-$("refresh").onclick=loadMissions;
-$("refreshVisits").onclick=()=>loadVisits("visit");
-$("refreshDiscovery").onclick=()=>loadVisits("discovery");
-$("saveProfile").onclick=async()=>{try{await api("/api/profile",{method:"POST",body:JSON.stringify({country:$("country").value,language:$("language").value})});$("profileMsg").textContent="Profil mis à jour.";await loadMe();await loadMissions()}catch(e){notify(e.message)}};
-$("withdrawBtn").onclick=async()=>{try{const r=await api("/api/withdrawals",{method:"POST",body:JSON.stringify({points:Number($("withdrawPoints").value),payout_method:$("payoutMethod").value,demo_reference:$("payoutDetails").value})});notify("Demande de simulation enregistrée : #"+r.withdrawal_id+" — aucun paiement réel.");await loadWithdrawals()}catch(e){notify(e.message)}};
-(async()=>{
- if(!initData){$("missions").innerHTML='<div class="empty">Cette mini-application doit être ouverte depuis le bot Telegram.</div>';return}
- try{await loadMe();await loadMissions()}catch(e){$("missions").innerHTML='<div class="empty">Connexion impossible : '+e.message+'</div>'}
+
+async function loadVip() {
+  const box = $("vipContent");
+  if (me.membership !== "vip") {
+    box.innerHTML = '<div class="card" style="text-align:center;padding:32px 20px"><div style="font-size:40px;margin-bottom:12px;opacity:0.6">⭐</div><div style="font-weight:700;margin-bottom:6px">Espace VIP</div><p style="color:var(--text2);font-size:13px">Réservé aux membres VIP.<br>Contacte l\'admin pour y accéder.</p></div>';
+    return;
+  }
+  try {
+    const qs = await api("/api/quizzes");
+    if (!qs || !qs.length) {
+      box.innerHTML = '<div class="empty"><div class="empty-icon">❓</div><p>Aucun quiz disponible</p></div>';
+      return;
+    }
+    box.innerHTML = qs.map(q => {
+      const opts = JSON.parse(q.options_json);
+      return '<div class="card" id="quiz-' + q.id + '"><div class="card-title" style="margin-bottom:4px">' + esc(q.title) + '</div><div class="card-desc">' + esc(q.question) + '</div><div class="quiz-options">' +
+        opts.map(o => {
+          const val = typeof o === "string" ? o : o.value;
+          const label = typeof o === "string" ? o : o.label;
+          return '<label><input type="radio" name="q' + q.id + '" value="' + esc(val) + '"> ' + esc(label) + '</label>';
+        }).join("") +
+        '</div><button class="btn btn-full" onclick="answerQuiz(' + q.id + ', this)">Valider</button></div>';
+    }).join("");
+  } catch (e) {
+    box.innerHTML = '<div class="empty"><p>' + esc(e.message) + '</p></div>';
+  }
+}
+
+async function answerQuiz(qid, btn) {
+  const selected = document.querySelector('input[name="q' + qid + '"]:checked');
+  if (!selected) { toast("Choisis une réponse", "error"); return; }
+  try {
+    btn.disabled = true;
+    const r = await api("/api/quizzes/answer", { method: "POST", body: JSON.stringify({ quiz_id: qid, answer: selected.value }) });
+    toast(r.correct ? "Bonne réponse ! +" + r.points_awarded + " pts" : "Mauvaise réponse", r.correct ? "success" : "error");
+    await loadMe();
+    if (r.correct) btn.textContent = "✓ Répondu";
+  } catch (e) {
+    toast(e.message, "error");
+    btn.disabled = false;
+  }
+}
+
+async function loadReferral() {
+  try {
+    const d = await api("/api/referral");
+    $("myCode").textContent = d.code;
+    $("refStats").textContent = d.total_referrals + " filleul(s) · " + d.rewarded_referrals + " récompensé(s)";
+  } catch (e) { toast(e.message, "error"); }
+}
+
+async function loadWithdrawals() {
+  try {
+    const d = await api("/api/withdrawals");
+    const box = $("withdrawHistory");
+    if (!d.withdrawals || !d.withdrawals.length) {
+      box.innerHTML = '<div class="empty"><p>Aucun retrait</p></div>';
+      return;
+    }
+    box.innerHTML = d.withdrawals.map(x =>
+      '<div class="history-item"><div><strong>' + x.points + ' pts</strong><span style="color:var(--text3);margin-left:6px">' + (x.created_at || "").slice(0, 10) + '</span></div><span class="status ' + x.status + '">' + x.status + '</span></div>'
+    ).join("");
+  } catch (e) { toast(e.message, "error"); }
+}
+
+$("withdrawBtn").onclick = async () => {
+  try {
+    await api("/api/withdrawals", { method: "POST", body: JSON.stringify({ points: Number($("withdrawPoints").value), payout_method: $("payoutMethod").value, payout_details: $("payoutDetails").value }) });
+    toast("Demande enregistrée", "success");
+    $("withdrawPoints").value = "";
+    $("payoutDetails").value = "";
+    await loadMe();
+    await loadWithdrawals();
+  } catch (e) { toast(e.message, "error"); }
+};
+
+$("refWithdrawBtn").onclick = async () => {
+  try {
+    await api("/api/referral-withdrawals", { method: "POST", body: JSON.stringify({ amount_cents: Math.round(Number($("refAmount").value) * 100), payout_method: $("refMethod").value, payout_details: $("refDetails").value }) });
+    toast("Demande euros enregistrée", "success");
+    $("refAmount").value = "";
+    $("refDetails").value = "";
+    await loadMe();
+  } catch (e) { toast(e.message, "error"); }
+};
+
+$("copyCode").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("myCode").textContent);
+    toast("Code copié !", "success");
+  } catch { toast("Sélectionne le code manuellement"); }
+};
+
+$("applyCodeBtn").onclick = async () => {
+  try {
+    const r = await api("/api/referral/apply", { method: "POST", body: JSON.stringify({ code: $("applyCode").value }) });
+    toast(r.message, "success");
+    $("applyCode").value = "";
+    await loadMe();
+    await loadReferral();
+  } catch (e) { toast(e.message, "error"); }
+};
+
+$("saveProfile").onclick = async () => {
+  try {
+    await api("/api/profile", { method: "POST", body: JSON.stringify({ country: $("country").value, language: $("language").value }) });
+    toast("Profil enregistré", "success");
+    await loadMe();
+    await loadMissions();
+  } catch (e) { toast(e.message, "error"); }
+};
+
+$("setVipBtn").onclick = async () => {
+  try {
+    await api("/api/admin/users/set-vip", { method: "POST", body: JSON.stringify({ telegram_id: $("vipTelegramId").value.trim() }) });
+    toast("Utilisateur passé VIP", "success");
+    $("vipTelegramId").value = "";
+    loadAdmin();
+  } catch (e) { toast(e.message, "error"); }
+};
+
+async function adminAction(path, status) {
+  try {
+    await api(path, { method: "POST", body: JSON.stringify({ status }) });
+    toast("Statut mis à jour", "success");
+    loadAdmin();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+async function loadAdmin() {
+  try {
+    const [o, u, m, w, rw] = await Promise.all([
+      api("/api/admin/overview"),
+      api("/api/admin/users"),
+      api("/api/admin/missions"),
+      api("/api/admin/withdrawals"),
+      api("/api/admin/referral-withdrawals")
+    ]);
+    $("adminStats").innerHTML =
+      '<div class="admin-stat-card"><div class="num">' + (o.users?.n || 0) + '</div><div class="lbl">Users</div></div>' +
+      '<div class="admin-stat-card"><div class="num">' + (o.users?.vip_count || 0) + '</div><div class="lbl">VIP</div></div>' +
+      '<div class="admin-stat-card"><div class="num">' + (o.missions?.n || 0) + '</div><div class="lbl">Missions</div></div>' +
+      '<div class="admin-stat-card"><div class="num">' + (o.points_issued || 0) + '</div><div class="lbl">Points</div></div>';
+
+    $("adminUsers").innerHTML = (u || []).slice(0, 50).map(x =>
+      '<div class="admin-row"><span>' + x.telegram_id + ' · ' + (x.username || "—") + ' · ' + x.membership + '</span><span>' + x.points + ' pts · ' + euro(x.referral_cents / 100) + '</span></div>'
+    ).join("") || '<div class="empty"><p>Aucun</p></div>';
+
+    $("adminMissions").innerHTML = (m || []).map(x =>
+      '<div class="admin-row"><span>#' + x.id + ' ' + esc(x.title) + ' · ' + x.tier + '</span><span>' + (x.active ? "●" : "○") + ' ' + x.points + ' pts</span></div>'
+    ).join("") || '<div class="empty"><p>Aucune</p></div>';
+
+    $("adminWithdrawals").innerHTML = (w || []).map(x => {
+      let btns = "";
+      if (x.status === "pending") {
+        btns = '<span><button class="btn btn-sm" onclick="adminAction(\'/api/admin/withdrawals/' + x.id + '/status\',\'approved\')">OK</button> <button class="btn btn-sm btn-danger" onclick="adminAction(\'/api/admin/withdrawals/' + x.id + '/status\',\'rejected\')">X</button></span>';
+      }
+      return '<div class="admin-row"><span>#' + x.id + ' · ' + x.telegram_id + ' · ' + x.points + ' pts · <strong>' + x.status + '</strong></span>' + btns + '</div>';
+    }).join("") || '<div class="empty"><p>Aucun</p></div>';
+
+    $("adminRefWithdrawals").innerHTML = (rw || []).map(x => {
+      let btns = "";
+      if (x.status === "pending") {
+        btns = '<span><button class="btn btn-sm" onclick="adminAction(\'/api/admin/referral-withdrawals/' + x.id + '/status\',\'approved\')">OK</button> <button class="btn btn-sm btn-danger" onclick="adminAction(\'/api/admin/referral-withdrawals/' + x.id + '/status\',\'rejected\')">X</button></span>';
+      }
+      return '<div class="admin-row"><span>#' + x.id + ' · ' + x.telegram_id + ' · ' + euro(x.amount_cents / 100) + ' · <strong>' + x.status + '</strong></span>' + btns + '</div>';
+    }).join("") || '<div class="empty"><p>Aucun</p></div>';
+  } catch (e) {
+    toast("Admin : " + e.message, "error");
+  }
+}
+
+function esc(s) {
+  const d = document.createElement("div");
+  d.textContent = s || "";
+  return d.innerHTML;
+}
+
+(async () => {
+  if (!initData) {
+    toast("Ouvre l'app depuis Telegram", "error");
+    return;
+  }
+  try {
+    await loadMe();
+    await loadMissions();
+  } catch (e) {
+    toast("Connexion impossible : " + e.message, "error");
+  }
 })();
-</script></body></html>
+</script>
+</body>
+</html>
