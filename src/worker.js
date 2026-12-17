@@ -558,19 +558,28 @@ async function route(request, env) {
     return fail("partner_confirmation_required", 409);
   }
 
-  // ========== QUIZ VIP ==========
+  // ========== QUIZ (FREE + VIP) ==========
   if (path === "/api/quizzes" && method === "GET") {
-    if (user.membership !== "vip") return fail("vip_required", 403);
+    const isVip = user.membership === "vip";
     const rows = await env.DB.prepare(
-      `SELECT id, title, question, options_json, points
-       FROM vip_quizzes WHERE active = 1 ORDER BY id DESC`
+      isVip
+        ? `SELECT id, title, question, options_json, points, COALESCE(tier,'vip') as tier FROM vip_quizzes WHERE active = 1 ORDER BY id ASC`
+        : `SELECT id, title, question, options_json, points, COALESCE(tier,'vip') as tier FROM vip_quizzes WHERE active = 1 AND tier = 'free' ORDER BY id ASC`
     ).all();
-    return response(rows.results || []);
+    const used = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM vip_quiz_claims WHERE telegram_id = ? AND claim_day = date('now')`
+    ).bind(id).first();
+    const limit = isVip ? VIP_LIMIT : FREE_LIMIT;
+    return response({
+      quizzes: rows.results || [],
+      daily_limit: limit,
+      used_today: Number(used?.n || 0),
+      remaining: Math.max(0, limit - Number(used?.n || 0)),
+      membership: user.membership
+    });
   }
 
   if (path === "/api/quizzes/answer" && method === "POST") {
-    if (user.membership !== "vip") return fail("vip_required", 403);
-
     const b = await jsonBody(request);
     const qid = asInt(b.quiz_id);
     if (!Number.isInteger(qid) || qid < 1 || typeof b.answer !== "string") {
@@ -579,11 +588,18 @@ async function route(request, env) {
 
     const q = await env.DB.prepare(
       `SELECT * FROM vip_quizzes WHERE id = ? AND active = 1`
-    )
-      .bind(qid)
-      .first();
+    ).bind(qid).first();
 
     if (!q) return fail("quiz_not_found", 404);
+
+    const qTier = q.tier || "vip";
+    if (qTier === "vip" && user.membership !== "vip") return fail("vip_required", 403);
+
+    const limit = user.membership === "vip" ? VIP_LIMIT : FREE_LIMIT;
+    const usage = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM vip_quiz_claims WHERE telegram_id = ? AND claim_day = date('now')`
+    ).bind(id).first();
+    if (Number(usage?.n || 0) >= limit) return fail("daily_mission_limit_reached", 429);
 
     const correct = String(b.answer) === String(q.correct_answer);
     const points = correct ? Number(q.points) : 0;
@@ -602,7 +618,7 @@ async function route(request, env) {
                 `INSERT INTO points_ledger
                  (telegram_id, mission_id, event_id, points, description)
                  VALUES (?, NULL, ?, ?, ?)`
-              ).bind(id, event, points, `Quiz VIP : ${q.title}`),
+              ).bind(id, event, points, `Quiz : ${q.title}`),
             ]
           : []),
       ]);
