@@ -1,96 +1,51 @@
-# CashRadar Europe
+# CashRadar Europe — version corrigée
 
-Application Telegram Mini App (Cloudflare Workers + D1) pour gagner des points via des missions partenaires et un système de parrainage.
+Application Telegram Mini App basée sur Cloudflare Workers + D1.
 
-## Stack
+## Changements principaux
+- Première page = missions **FREE uniquement**.
+- Compteur des démarrages de missions sur une fenêtre glissante de 24 heures : 15 en Free, 41 en VIP.
+- Contrôle serveur du quota, avec trigger D1 pour éviter le dépassement lors de requêtes simultanées.
+- Espace VIP séparé : missions VIP et quiz VIP.
+- Les bonus et commissions de parrainage (10 % des récompenses éligibles) sont affichés dans le solde en euros du portefeuille ; plus de solde de parrainage séparé dans l'interface.
+- Les récompenses de missions restent créditées uniquement par webhook partenaire HMAC.
+- Les retraits restent des demandes manuelles : aucun paiement automatique n'est déclenché.
 
-- **Frontend** : Telegram WebApp (HTML/JS)
-- **Backend** : Cloudflare Workers
-- **Base de données** : Cloudflare D1 (SQLite)
-- **Auth** : Telegram WebApp initData (HMAC)
+## Déploiement D1
 
-## Fonctionnalités
+### Nouvelle base
+Exécuter dans cet ordre :
+1. `schema.sql`
+2. `seed_content.sql`
+3. `migration_quizzes_free.sql`
+4. `migration_cashradar_v3.sql`
 
-- Authentification Telegram sécurisée
-- Missions partenaires (récompense uniquement via webhook HMAC)
-- Système de points + retraits
-- Parrainage avec bonus en euros
-- Espace VIP (quizzes)
-- Panel Admin
+### Base déjà existante
+- Si `vip_quizzes.tier` n'existe pas encore : exécuter `migration_quizzes_free.sql` une fois.
+- Si cette migration a déjà été exécutée : ne pas la relancer (elle contient un `ALTER TABLE` non répétable).
+- Exécuter ensuite `migration_cashradar_v3.sql` une seule fois.
+- Ne pas réexécuter `seed_content.sql` sur une base déjà peuplée : il insère de nouvelles lignes.
 
-## Installation
-
-### 1. Cloner le repo
-
+Exemple :
 ```bash
-git clone https://github.com/CashRadarApp/cashradar-europe.git
-cd cashradar-europe
+wrangler d1 execute cashradar-db --remote --file=./migration_cashradar_v3.sql
 ```
 
-### 2. Installer Wrangler
+Pour une nouvelle base, répéter la commande avec chaque fichier dans l'ordre ci-dessus.
 
-```bash
-npm install -g wrangler
-```
-
-### 3. Configurer la base D1
-
-```bash
-# Créer la base (si pas déjà fait)
-wrangler d1 create cashradar-db
-
-# Appliquer le schéma
-wrangler d1 execute cashradar-db --file=./schema.sql
-```
-
-### 4. Secrets
-
+## Secrets Cloudflare
 ```bash
 wrangler secret put TELEGRAM_BOT_TOKEN
 wrangler secret put PARTNER_WEBHOOK_SECRET
 wrangler secret put ADMIN_TELEGRAM_ID
 ```
 
-### 5. Déployer
+L'ID administrateur configuré doit correspondre à celui prévu dans le Worker.
 
+## Déploiement
 ```bash
 wrangler deploy
 ```
 
-## Structure
-
-```
-cashradar-europe/
-├── public/
-│   └── index.html          # Frontend Telegram
-├── src/
-│   └── worker.js           # API complète
-├── schema.sql              # Schéma D1 complet
-├── wrangler.toml
-└── README.md
-```
-
-## Endpoints principaux
-
-| Méthode | Route | Description |
-|---------|-------|-------------|
-| GET | `/api/health` | Health check |
-| GET | `/api/me` | Profil + balances |
-| GET | `/api/missions` | Liste des missions |
-| POST | `/api/missions/start` | Démarrer une mission |
-| POST | `/api/partner/complete` | Webhook partenaire (HMAC) |
-| GET | `/api/referral` | Code de parrainage |
-| POST | `/api/referral/apply` | Activer un code |
-| POST | `/api/withdrawals` | Demande de retrait points |
-| POST | `/api/referral-withdrawals` | Demande de retrait euros |
-| GET | `/api/admin/overview` | Stats admin |
-
-## Notes importantes
-
-- Les missions ne sont **jamais** récompensées côté client.
-- Seul le webhook partenaire signé crédite les points.
-- L’ID admin est `1825884250` (à synchroniser avec le secret `ADMIN_TELEGRAM_ID`).
-
-## Licence
-
-Projet privé — CashRadarApp
+## Important avant la mise en production
+Les URLs `https://example.com/...` du fichier `seed_content.sql` sont des valeurs de démonstration et doivent être remplacées par les vraies URLs partenaires. Vérifier également les montants de récompense, les budgets, le taux de conversion des points (actuellement 1 point = 2 € affichés) et le bonus de bienvenue avant d'ouvrir l'application aux utilisateurs.
