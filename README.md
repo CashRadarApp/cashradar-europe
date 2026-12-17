@@ -28,7 +28,7 @@ The requested economics (1 point = €2; €50 referral bonuses to both parties;
    pip install -r requirements.txt
    uvicorn app:app --reload --port 8000
    ```
-4. Frontend (another terminal):
+4. frontend (another terminal):
    ```bash
    cd frontend
    npm install
