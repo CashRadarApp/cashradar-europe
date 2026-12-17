@@ -73,28 +73,28 @@ textarea{min-height:72px}select{background-image:url("data:image/svg+xml,%3Csvg 
   <div class="umeta" id="userMeta">Connexion…</div>
   <div class="balances">
     <div class="bal-main"><div class="lbl">Points</div><div class="val" id="points">—</div><div class="sub" id="pointsEuro">Valeur : — €</div></div>
-    <div class="bal-side"><div class="lbl">Parrainage</div><div class="val" id="refEuro">— €</div></div>
+    <div class="bal-side"><div class="lbl">Solde €</div><div class="val" id="euroBalance">— €</div></div>
   </div>
 </div>
 
 <div class="how" id="howBox">
   <h3>Comment ça marche ?</h3>
   <ol>
-    <li><b>Quiz</b> : réponds aux questions pour gagner des points (immédiat si bonne réponse).</li>
-    <li><b>Limite</b> : 15 quiz / 24 h en free · 41 en VIP.</li>
+    <li><b>Missions Free</b> : découvre les offres accessibles à tous.</li>
+    <li><b>Limite</b> : 15 démarrages de mission sur 24 h en Free · 41 en VIP.</li>
     <li><b>Points</b> : 1 point = 2 € (valeur affichée). Retrait dès 800 points.</li>
-    <li><b>Parrainage</b> : code → 50 € pour toi + 50 € pour le filleul (solde séparé).</li>
+    <li><b>Parrainage</b> : les bonus et commissions de 10 % sont crédités sur ton solde en euros.</li>
   </ol>
   <div class="note">Les retraits sont validés par l’admin. Ne mets jamais de vrais secrets bancaires en démo.</div>
 </div>
 
 <div class="content">
-  <!-- QUIZ = écran principal free -->
-  <div id="view-quiz" class="view on">
-    <div class="stitle">Quiz du jour</div>
-    <div class="quota" id="quizQuota">Chargement…</div>
-    <div class="info">Réponds correctement pour gagner des points tout de suite. 1 quiz = 1 tentative par jour.</div>
-    <div id="quizList"></div>
+  <!-- MISSIONS FREE = écran principal -->
+  <div id="view-missions" class="view on">
+    <div class="stitle">Missions gratuites</div>
+    <div class="quota" id="missionQuota">Chargement du compteur…</div>
+    <div class="info">15 missions maximum sur une période glissante de 24 h. Les points sont crédités uniquement après confirmation du partenaire.</div>
+    <div id="missionList"></div>
   </div>
 
   <!-- VIP -->
@@ -105,6 +105,8 @@ textarea{min-height:72px}select{background-image:url("data:image/svg+xml,%3Csvg 
 
   <!-- WALLET -->
   <div id="view-wallet" class="view">
+    <div class="stitle">Portefeuille</div>
+    <div class="card"><div class="lbl">Solde disponible en euros</div><div class="val" id="walletEuroBalance">— €</div><div class="sub">Les bonus et commissions arrivent directement ici. Les points restent affichés séparément.</div></div>
     <div class="stitle">Retrait des points</div>
     <div class="info">Minimum <b>800 points</b>. Une seule demande en attente. Traitement manuel par l’admin.</div>
     <div class="card">
@@ -113,22 +115,22 @@ textarea{min-height:72px}select{background-image:url("data:image/svg+xml,%3Csvg 
       <div class="fg"><label class="fl">Coordonnées</label><textarea id="payoutDetails" placeholder="Email PayPal ou IBAN"></textarea></div>
       <button class="btn btn-full" id="withdrawBtn">Demander le retrait</button>
     </div>
-    <div class="stitle">Historique points</div>
+    <div class="stitle">Historique des retraits</div>
     <div class="card" id="withdrawHistory"><div class="empty">Aucun retrait</div></div>
-    <div class="stitle">Retrait € parrainage</div>
-    <div class="info">Solde <b>séparé</b> des points. Retrait indépendant.</div>
+    <div class="stitle">Retrait du solde en euros</div>
+    <div class="info">Ce solde comprend les bonus et les commissions de parrainage. Il n’existe plus de portefeuille de parrainage séparé.</div>
     <div class="card">
       <div class="fg"><label class="fl">Montant €</label><input id="refAmount" type="number" min="0.01" step="0.01" placeholder="10.00"></div>
       <div class="fg"><label class="fl">Moyen</label><select id="refMethod"><option>PayPal</option><option>Virement bancaire</option><option>Autre</option></select></div>
       <div class="fg"><label class="fl">Coordonnées</label><textarea id="refDetails"></textarea></div>
-      <button class="btn btn-full" id="refWithdrawBtn">Retirer les € parrainage</button>
+      <button class="btn btn-full" id="refWithdrawBtn">Retirer mes euros</button>
     </div>
   </div>
 
   <!-- PARRAINAGE -->
   <div id="view-referral" class="view">
     <div class="stitle">Ton code</div>
-    <div class="info">Quand un ami active ton code : <b>50 €</b> pour toi + <b>50 €</b> pour lui (solde parrainage).</div>
+    <div class="info">Les bonus et les commissions générées par tes filleuls sont crédités directement sur ton solde en euros. Chaque commission représente 10 % de la récompense éligible.</div>
     <div class="card">
       <div class="codebox"><div class="code" id="myCode">————</div></div>
       <button class="btn btn-full btn-sec" id="copyCode">Copier</button>
@@ -167,7 +169,7 @@ textarea{min-height:72px}select{background-image:url("data:image/svg+xml,%3Csvg 
 </div>
 
 <nav class="bnav"><div class="bnav-i">
-  <button class="nbtn on" data-v="quiz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>Quiz</button>
+  <button class="nbtn on" data-v="missions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>Missions</button>
   <button class="nbtn" data-v="vip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>VIP</button>
   <button class="nbtn" data-v="wallet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12V7H5a2 2 0 010-4h14v4M3 5v14a2 2 0 002 2h16v-5M18 12a2 2 0 100 4h4v-4h-4z"/></svg>Wallet</button>
   <button class="nbtn" data-v="referral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>Parrainage</button>
@@ -182,7 +184,7 @@ async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{...(
 function toast(t,type="info"){const el=$("toast");el.textContent=t;el.className="toast "+(type==="ok"?"ok":type==="err"?"err":"info")+" show";clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove("show"),3000)}
 function euro(v){return(Number(v)||0).toLocaleString("fr-FR",{minimumFractionDigits:2,maximumFractionDigits:2})+" €"}
 function esc(s){const d=document.createElement("div");d.textContent=s||"";return d.innerHTML}
-function go(name){document.querySelectorAll(".view").forEach(v=>v.classList.remove("on"));document.querySelectorAll(".nbtn").forEach(b=>b.classList.toggle("on",b.dataset.v===name));$("view-"+name)?.classList.add("on");if(name==="admin")loadAdmin();if(name==="wallet")loadWithdrawals();if(name==="referral")loadReferral();if(name==="vip")loadVip();if(name==="quiz")loadQuizzes()}
+function go(name){document.querySelectorAll(".view").forEach(v=>v.classList.remove("on"));document.querySelectorAll(".nbtn").forEach(b=>b.classList.toggle("on",b.dataset.v===name));$("view-"+name)?.classList.add("on");if(name==="admin")loadAdmin();if(name==="wallet")loadWithdrawals();if(name==="referral")loadReferral();if(name==="vip")loadVip();if(name==="missions")loadMissions()}
 document.querySelectorAll(".nbtn").forEach(b=>b.onclick=()=>go(b.dataset.v));
 
 async function loadMe(){
@@ -191,11 +193,35 @@ async function loadMe(){
   $("userMeta").textContent=me.country+" · "+(me.username?"@"+me.username:"ID "+me.telegram_id);
   $("points").textContent=Number(me.points).toLocaleString("fr-FR");
   $("pointsEuro").textContent="Valeur : "+euro(me.points_euros);
-  $("refEuro").textContent=euro(me.referral_euros);
+  $("euroBalance").textContent=euro(me.euro_balance);$("walletEuroBalance").textContent=euro(me.euro_balance);
   $("country").value=me.country;$("language").value=me.language||"fr";
   const badge=$("memberBadge");badge.textContent=me.membership.toUpperCase();badge.classList.toggle("vip",me.membership==="vip");
   if(String(me.telegram_id)===ADMIN_ID)$("adminNav").classList.remove("hid");
   else $("adminNav").classList.add("hid");
+}
+
+async function loadMissions(){
+  const list=$("missionList");
+  try{
+    const d=await api("/api/missions");
+    $("missionQuota").textContent=`${d.used_today} / ${d.daily_limit} missions utilisées · ${d.remaining} restantes sur 24 h`;
+    if(!d.missions?.length){list.innerHTML='<div class="empty">Aucune mission gratuite disponible dans ton pays pour le moment.</div>';return}
+    list.innerHTML=d.missions.map(m=>`<div class="card">
+      <span class="pill">FREE · ${Number(m.points)} pts</span>
+      <div class="card-t">${esc(m.title)}</div><div class="card-d">${esc(m.description)}</div>
+      <div class="card-d">${esc(m.partner)} · Valeur indicative : ${euro(Number(m.points)*2)}</div>
+      <button class="btn btn-full" onclick="startMission(${Number(m.id)},this)" ${d.remaining<=0?'disabled':''}>Démarrer la mission</button>
+    </div>`).join("");
+  }catch(e){list.innerHTML=`<div class="empty">${esc(e.message)}</div>`}
+}
+async function startMission(mid,btn){
+  try{
+    btn.disabled=true;
+    const r=await api("/api/missions/start",{method:"POST",body:JSON.stringify({mission_id:mid})});
+    toast("Mission démarrée. La récompense attend la confirmation du partenaire.","ok");
+    if(r.url){ if(tg?.openLink) tg.openLink(r.url); else window.open(r.url,"_blank","noopener"); }
+    await loadMissions();
+  }catch(e){toast(e.message,"err");btn.disabled=false;await loadMissions()}
 }
 
 async function loadQuizzes(){
@@ -219,24 +245,37 @@ async function loadQuizzes(){
 async function answerQuiz(qid,btn){
   const sel=document.querySelector(`input[name="q${qid}"]:checked`);
   if(!sel){toast("Choisis une réponse","err");return}
-  try{btn.disabled=true;const r=await api("/api/quizzes/answer",{method:"POST",body:JSON.stringify({quiz_id:qid,answer:sel.value})});toast(r.correct?`Bonne réponse +${r.points_awarded} pts`:"Mauvaise réponse",r.correct?"ok":"err");await loadMe();await loadQuizzes()}
+  try{btn.disabled=true;const r=await api("/api/quizzes/answer",{method:"POST",body:JSON.stringify({quiz_id:qid,answer:sel.value})});toast(r.correct?`Bonne réponse +${r.points_awarded} pts`:"Mauvaise réponse",r.correct?"ok":"err");await loadMe();await loadMissions()}
   catch(e){toast(e.message,"err");btn.disabled=false}
 }
 
 async function loadVip(){
   const box=$("vipContent");
-  if(me.membership!=="vip"){box.innerHTML=`<div class="card" style="text-align:center;padding:28px 16px"><div style="font-size:36px;opacity:.5;margin-bottom:8px">⭐</div><div style="font-weight:750;margin-bottom:6px">Réservé aux VIP</div><p style="color:var(--t2);font-size:13px">Quiz VIP + limite 41 / 24 h.<br>Activation uniquement par admin.</p></div>`;return}
-  box.innerHTML=`<div class="info">Tu es VIP : tu vois les quiz free + VIP. Limite 41 / 24 h.</div>`;
-  // show vip quizzes by reusing load but filter client-side after fetch
+  if(me.membership!=="vip"){
+    box.innerHTML=`<div class="card" style="text-align:center;padding:28px 16px"><div style="font-size:36px;opacity:.5;margin-bottom:8px">⭐</div><div style="font-weight:750;margin-bottom:6px">Réservé aux VIP</div><p style="color:var(--t2);font-size:13px">Retrouve ici les missions et quiz exclusivement VIP. Activation uniquement par admin.</p></div>`;
+    return;
+  }
+  box.innerHTML=`<div class="info">Espace VIP : missions premium et quiz VIP. Limite de démarrages de missions : 41 / 24 h.</div><div class="stitle">Missions VIP</div><div id="vipMissionList">Chargement…</div><div class="stitle">Quiz VIP</div><div id="vipQuizList"></div>`;
   try{
-    const d=await api("/api/quizzes");
-    const quizzes=(Array.isArray(d)?d:(d.quizzes||[])).filter(q=>(q.tier||"vip")==="vip");
-    if(!quizzes.length){box.innerHTML+=`<div class="empty">Aucun quiz VIP pour le moment.</div>`;return}
-    box.innerHTML+=quizzes.map(q=>{
+    const [md,qd]=await Promise.all([api("/api/missions?tier=vip"),api("/api/quizzes")]);
+    const missionBox=$("vipMissionList");
+    missionBox.innerHTML=md.missions?.length?md.missions.map(m=>`<div class="card"><span class="pill vip">VIP · ${Number(m.points)} pts</span><div class="card-t">${esc(m.title)}</div><div class="card-d">${esc(m.description)}</div><div class="card-d">${esc(m.partner)}</div><button class="btn btn-full" onclick="startVipMission(${Number(m.id)},this)" ${md.remaining<=0?'disabled':''}>Démarrer la mission VIP</button></div>`).join(""):'<div class="empty">Aucune mission VIP disponible.</div>';
+    const quizzes=(Array.isArray(qd)?qd:(qd.quizzes||[])).filter(q=>q.tier==="vip");
+    const quizBox=$("vipQuizList");
+    quizBox.innerHTML=quizzes.length?quizzes.map(q=>{
       let opts=[];try{opts=JSON.parse(q.options_json)}catch{opts=[]}
-      return `<div class="card"><span class="pill vip">VIP · ${q.points} pt</span><div class="card-t">${esc(q.title)}</div><div class="card-d">${esc(q.question)}</div><div class="qopt">${opts.map(o=>{const v=typeof o==="string"?o:o.value;const l=typeof o==="string"?o:o.label;return `<label><input type="radio" name="vq${q.id}" value="${esc(v)}"> ${esc(l)}</label>`}).join("")}</div><button class="btn btn-full" onclick="answerVipQuiz(${q.id},this)">Valider</button></div>`
-    }).join("");
+      return `<div class="card"><span class="pill vip">QUIZ VIP · ${q.points} pt</span><div class="card-t">${esc(q.title)}</div><div class="card-d">${esc(q.question)}</div><div class="qopt">${opts.map(o=>{const v=typeof o==="string"?o:o.value;const l=typeof o==="string"?o:o.label;return `<label><input type="radio" name="vq${q.id}" value="${esc(v)}"> ${esc(l)}</label>`}).join("")}</div><button class="btn btn-full" onclick="answerVipQuiz(${q.id},this)">Valider</button></div>`
+    }).join(""):'<div class="empty">Aucun quiz VIP disponible.</div>';
   }catch(e){box.innerHTML+=`<div class="empty">${esc(e.message)}</div>`}
+}
+async function startVipMission(mid,btn){
+  try{
+    btn.disabled=true;
+    const r=await api("/api/missions/start",{method:"POST",body:JSON.stringify({mission_id:mid})});
+    toast("Mission VIP démarrée. Récompense après confirmation partenaire.","ok");
+    if(r.url){if(tg?.openLink)tg.openLink(r.url);else window.open(r.url,"_blank","noopener")}
+    await loadVip();
+  }catch(e){toast(e.message,"err");btn.disabled=false}
 }
 async function answerVipQuiz(qid,btn){
   const sel=document.querySelector(`input[name="vq${qid}"]:checked`);
@@ -246,10 +285,10 @@ async function answerVipQuiz(qid,btn){
 }
 
 async function loadReferral(){try{const d=await api("/api/referral");$("myCode").textContent=d.code;$("refStats").textContent=`${d.total_referrals} filleul(s) · ${d.rewarded_referrals} récompensé(s)`}catch(e){toast(e.message,"err")}}
-async function loadWithdrawals(){try{const d=await api("/api/withdrawals");const box=$("withdrawHistory");if(!d.withdrawals?.length){box.innerHTML='<div class="empty">Aucun retrait</div>';return}box.innerHTML=d.withdrawals.map(x=>`<div class="hist"><div><b>${x.points} pts</b> <span style="color:var(--t3)">${(x.created_at||"").slice(0,10)}</span></div><span class="st ${x.status}">${x.status}</span></div>`).join("")}catch(e){toast(e.message,"err")}}
+async function loadWithdrawals(){try{const [d,ed]=await Promise.all([api("/api/withdrawals"),api("/api/referral-withdrawals")]);$("walletEuroBalance").textContent=euro((ed.balance_cents||0)/100);const box=$("withdrawHistory");const pointsHtml=(d.withdrawals||[]).map(x=>`<div class="hist"><div><b>${x.points} pts</b> <span style="color:var(--t3)">${(x.created_at||"").slice(0,10)}</span></div><span class="st ${x.status}">${x.status}</span></div>`).join("");const euroHtml=(ed.withdrawals||[]).map(x=>`<div class="hist"><div><b>${euro(x.amount_cents/100)}</b> <span style="color:var(--t3)">${(x.created_at||"").slice(0,10)}</span></div><span class="st ${x.status}">${x.status}</span></div>`).join("");box.innerHTML=(pointsHtml||'<div class="empty">Aucun retrait de points</div>')+euroHtml}catch(e){toast(e.message,"err")}}
 
 $("withdrawBtn").onclick=async()=>{try{await api("/api/withdrawals",{method:"POST",body:JSON.stringify({points:Number($("withdrawPoints").value),payout_method:$("payoutMethod").value,payout_details:$("payoutDetails").value})});toast("Demande enregistrée","ok");$("withdrawPoints").value="";$("payoutDetails").value="";await loadMe();await loadWithdrawals()}catch(e){toast(e.message,"err")}};
-$("refWithdrawBtn").onclick=async()=>{try{await api("/api/referral-withdrawals",{method:"POST",body:JSON.stringify({amount_cents:Math.round(Number($("refAmount").value)*100),payout_method:$("refMethod").value,payout_details:$("refDetails").value})});toast("Demande € enregistrée","ok");$("refAmount").value="";$("refDetails").value="";await loadMe()}catch(e){toast(e.message,"err")}};
+$("refWithdrawBtn").onclick=async()=>{try{await api("/api/referral-withdrawals",{method:"POST",body:JSON.stringify({amount_cents:Math.round(Number($("refAmount").value)*100),payout_method:$("refMethod").value,payout_details:$("refDetails").value})});toast("Demande € enregistrée","ok");$("refAmount").value="";$("refDetails").value="";await loadMe();await loadWithdrawals()}catch(e){toast(e.message,"err")}};
 $("copyCode").onclick=async()=>{try{await navigator.clipboard.writeText($("myCode").textContent);toast("Copié","ok")}catch{toast("Copie manuelle")}};
 $("applyCodeBtn").onclick=async()=>{try{const r=await api("/api/referral/apply",{method:"POST",body:JSON.stringify({code:$("applyCode").value})});toast(r.message,"ok");$("applyCode").value="";await loadMe();await loadReferral()}catch(e){toast(e.message,"err")}};
 $("saveProfile").onclick=async()=>{try{await api("/api/profile",{method:"POST",body:JSON.stringify({country:$("country").value,language:$("language").value})});toast("Profil OK","ok");await loadMe()}catch(e){toast(e.message,"err")}};
@@ -260,7 +299,7 @@ async function loadAdmin(){try{const[o,u,w,rw]=await Promise.all([api("/api/admi
 ;$("adminWithdrawals").innerHTML=(w||[]).map(x=>{let b=x.status==="pending"?`<span><button class="btn btn-sm" onclick="adminAction('/api/admin/withdrawals/${x.id}/status','approved')">OK</button> <button class="btn btn-sm btn-danger" onclick="adminAction('/api/admin/withdrawals/${x.id}/status','rejected')">X</button></span>`:"";return `<div class="arow"><span>#${x.id} · ${x.telegram_id} · ${x.points}p · <b>${x.status}</b></span>${b}</div>`}).join("")||"—"
 ;$("adminRefWithdrawals").innerHTML=(rw||[]).map(x=>{let b=x.status==="pending"?`<span><button class="btn btn-sm" onclick="adminAction('/api/admin/referral-withdrawals/${x.id}/status','approved')">OK</button> <button class="btn btn-sm btn-danger" onclick="adminAction('/api/admin/referral-withdrawals/${x.id}/status','rejected')">X</button></span>`:"";return `<div class="arow"><span>#${x.id} · ${x.telegram_id} · ${euro(x.amount_cents/100)} · <b>${x.status}</b></span>${b}</div>`}).join("")||"—"}catch(e){toast("Admin "+e.message,"err")}}
 
-(async()=>{if(!initData){toast("Ouvre depuis Telegram","err");return}try{await loadMe();await loadQuizzes()}catch(e){toast("Connexion: "+e.message,"err")}})();
+(async()=>{if(!initData){toast("Ouvre depuis Telegram","err");return}try{await loadMe();await loadMissions()}catch(e){toast("Connexion: "+e.message,"err")}})();
 </script>
 </body>
 </html>
