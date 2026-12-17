@@ -173,9 +173,14 @@ def health(): return {"ok": True, "service":"Cache Radar API"}
 def auth_telegram(x_telegram_init_data: str = Header(default=""), s: Session = Depends(db)):
     u = current_user(x_telegram_init_data, s)
     return profile(u)
-
+def as_utc(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 def profile(u):
-    vip_active = bool(u.vip and u.vip_until and u.vip_until > datetime.now(timezone.utc))
+    vip_active = bool(u.vip and u.vip_until and as_utc(u.vip_until) > datetime.now(timezone.utc))
     return {"telegram_id":u.telegram_id,"username":u.username,"first_name":u.first_name,"vip":vip_active,
             "vip_until":u.vip_until.isoformat() if u.vip_until else None,
             "points":u.points,"balance_eur":str(u.euro_balance),"referral_code":u.referral_code}
