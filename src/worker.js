@@ -8,7 +8,7 @@
  * - Auth Telegram WebApp obligatoire
  */
 
-const VERSION = "2.1.0";
+const VERSION = "3.0.0";
 const EUR_PER_POINT_CENTS = 200; // 1 point = 2.00 €
 const FREE_LIMIT = 15;
 const VIP_LIMIT = 41;
@@ -191,6 +191,15 @@ async function pointsBalance(env, id) {
     .bind(id, id)
     .first();
   return Number(r?.balance || 0);
+}
+
+async function missionResetSeconds(env, id) {
+  const r = await env.DB.prepare(
+    `SELECT MAX(strftime('%s', window_start)) AS last_claim
+     FROM mission_daily_claims WHERE telegram_id = ?`
+  ).bind(id).first();
+  if (!r?.last_claim) return 0;
+  return Math.max(0, Number(r.last_claim) + 86400 - Math.floor(Date.now() / 1000));
 }
 
 async function referralBalanceCents(env, id) {
@@ -392,8 +401,9 @@ async function route(request, env) {
       ...user,
       points,
       points_euros: points * 2,
-      referral_euros: referral_euros / 100,
-      euros: points * 2,
+      euro_balance_cents: referral_euros,
+      euro_balance: referral_euros / 100,
+      euros: referral_euros / 100,
     });
   }
 
@@ -420,6 +430,8 @@ async function route(request, env) {
       .bind(id)
       .first();
 
+    const requestedTier = url.searchParams.get("tier") === "vip" ? "vip" : "free";
+    if (requestedTier === "vip" && user.membership !== "vip") return fail("vip_required", 403);
     const limit = user.membership === "vip" ? VIP_LIMIT : FREE_LIMIT;
 
     const rows = await env.DB.prepare(
@@ -427,19 +439,20 @@ async function route(request, env) {
       SELECT id, title, description, country, tier, points, partner, url, budget_points, verification
       FROM missions
       WHERE active = 1
+        AND tier = ?
         AND (country = 'ALL' OR country = ?)
-        AND (tier = 'free' OR ? = 'vip')
-      ORDER BY id DESC
+      ORDER BY id ASC
     `
-    )
-      .bind(user.country, user.membership)
-      .all();
+    ).bind(requestedTier, user.country).all();
 
     return response({
       missions: rows.results || [],
+      tier: requestedTier,
       daily_limit: limit,
       used_today: Number(used?.n || 0),
       remaining: Math.max(0, limit - Number(used?.n || 0)),
+      resets_in_seconds: await missionResetSeconds(env, id),
+      membership: user.membership
     });
   }
 
@@ -481,6 +494,11 @@ async function route(request, env) {
         ).bind(id, mid),
       ]);
     } catch {
+      const latestUsage = await env.DB.prepare(
+        `SELECT COUNT(*) n FROM mission_daily_claims
+         WHERE telegram_id = ? AND window_start >= datetime('now', '-24 hours')`
+      ).bind(id).first();
+      if (Number(latestUsage?.n || 0) >= limit) return fail("daily_mission_limit_reached", 429);
       return fail("mission_already_started_or_claimed", 409);
     }
 
@@ -712,7 +730,7 @@ async function route(request, env) {
 
     return response({
       ok: true,
-      message: "Code activé : 50 € crédités à chacun.",
+      message: "Code activé : le bonus a été crédité directement sur le solde en euros.",
     });
   }
 
