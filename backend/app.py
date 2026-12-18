@@ -141,6 +141,20 @@ class TelegramMissionClaim(Base):
     created_at = Column(DateTime, default=utc_now)
     __table_args__ = (UniqueConstraint("user_id", name="uq_telegram_mission_user"),)
 
+
+# Une ligne par flamme réclamée : la progression survit aux jours manqués.
+class FlameClaim(Base):
+    __tablename__ = "flame_claims"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    day_key = Column(String, nullable=False)
+    sequence_day = Column(Integer, nullable=False)  # 1 à 7, puis le cycle recommence
+    reward_eur = Column(Numeric(12, 2), nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+    __table_args__ = (UniqueConstraint("user_id", "day_key", name="uq_flame_user_day"),)
+
+FLAME_REWARDS = tuple(Decimal(value) for value in ("5.00", "10.00", "15.00", "20.00", "25.00", "30.00", "50.00"))
+
 Base.metadata.create_all(engine)
 app = FastAPI(title="Cache Radar API", version="0.8.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -639,6 +653,66 @@ async def claim_telegram_mission(session: Session=Depends(db),user: User=Depends
             "message": "Cette mission a déjà été validée sur ton compte."}
     return {"ok": True, "success": True, "completed": True, "reward_eur": str(TELEGRAM_MISSION_REWARD),
         "message": "Abonnement vérifié : 200,00 € ont été ajoutés à ton solde."}
+
+@app.get("/missions/flames/status")
+def flames_status(session: Session=Depends(db), user: User=Depends(current_user)):
+    today = paris_day_key()
+    today_claim = session.query(FlameClaim).filter_by(user_id=user.id, day_key=today).first()
+    last_claim = session.query(FlameClaim).filter_by(user_id=user.id).order_by(FlameClaim.id.desc()).first()
+    next_day = 1 if last_claim is None else (last_claim.sequence_day % 7) + 1
+    completed_free = attempts_in_last_24h(session, user.id, "free")
+    eligible = completed_free >= 15
+    return {
+        "eligible": eligible,
+        "completed_free_quizzes": min(completed_free, 15),
+        "required_free_quizzes": 15,
+        "claimed_today": today_claim is not None,
+        "claimed_day": today_claim.sequence_day if today_claim else None,
+        "next_flame_day": next_day,
+        "next_reward_eur": str(FLAME_REWARDS[next_day - 1]),
+        "rewards_eur": [str(value) for value in FLAME_REWARDS],
+        "timezone": "Europe/Paris",
+        "day_key": today,
+    }
+
+@app.post("/missions/flames/claim")
+def claim_daily_flame(session: Session=Depends(db), user: User=Depends(current_user)):
+    today = paris_day_key()
+    # Verrouille le compte pour éviter deux réclamations simultanées.
+    locked_user = session.query(User).filter_by(id=user.id).with_for_update().first()
+    if not locked_user:
+        raise HTTPException(404, "Compte introuvable.")
+    existing = session.query(FlameClaim).filter_by(user_id=locked_user.id, day_key=today).first()
+    if existing:
+        raise HTTPException(409, "Ta flamme du jour a déjà été récupérée.")
+    completed_free = attempts_in_last_24h(session, locked_user.id, "free")
+    if completed_free < 15:
+        raise HTTPException(403, "Termine d'abord tes 15 quiz gratuits pour débloquer ta flamme.")
+    last_claim = session.query(FlameClaim).filter_by(user_id=locked_user.id).order_by(FlameClaim.id.desc()).first()
+    sequence_day = 1 if last_claim is None else (last_claim.sequence_day % 7) + 1
+    reward = FLAME_REWARDS[sequence_day - 1]
+    claim = FlameClaim(user_id=locked_user.id, day_key=today, sequence_day=sequence_day, reward_eur=reward)
+    locked_user.euro_balance = (Decimal(locked_user.euro_balance or 0) + reward).quantize(CENT)
+    session.add(claim)
+    session.add(Ledger(user_id=locked_user.id, amount_eur=reward, kind="daily_flame_reward",
+        note=f"Flamme quotidienne {sequence_day}/7 — récompense {reward:.2f} €"))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "Ta flamme du jour a déjà été récupérée.")
+    session.refresh(locked_user)
+    next_day = (sequence_day % 7) + 1
+    return {
+        "ok": True,
+        "claimed": True,
+        "flame_day": sequence_day,
+        "reward_eur": str(reward),
+        "balance_eur": str(locked_user.euro_balance),
+        "next_flame_day": next_day,
+        "next_reward_eur": str(FLAME_REWARDS[next_day - 1]),
+        "message": f"Flamme {sequence_day}/7 récupérée : {reward:.2f} € ajoutés à ton solde !",
+    }
 
 @app.post("/withdrawals")
 def request_withdrawal(payload: WithdrawalIn,session: Session=Depends(db),user: User=Depends(current_user)):
