@@ -224,6 +224,12 @@ class WithdrawalIn(BaseModel):
     destination: str = Field(min_length=4, max_length=180)
 
 
+class AdminUserAdjustmentIn(BaseModel):
+    euro_delta: Decimal = Field(default=Decimal("0"), ge=Decimal("-1000000000"), le=Decimal("1000000000"))
+    points_delta: int = Field(default=0, ge=-1000000000, le=1000000000)
+    note: str = Field(default="Ajustement administrateur", max_length=200)
+
+
 def normalize_withdrawal_destination(method, destination):
     """Valide et normalise les coordonnées avant de les enregistrer."""
     method = (method or "").strip().lower().replace(" ", "_")
@@ -674,6 +680,63 @@ def request_withdrawal(payload: WithdrawalIn, session: Session = Depends(db),
     session.refresh(withdrawal)
     return {"ok": True, "withdrawal_id": withdrawal.id, "status": "pending",
             "message": "Demande enregistrée. L'administration vérifiera les coordonnées et effectuera le virement IBAN ou le paiement PayPal manuellement. Le statut payé ne sera indiqué qu'après le paiement réel."}
+
+@app.post("/admin/users/{telegram_id}/adjust")
+def admin_adjust_user(telegram_id: str, payload: AdminUserAdjustmentIn,
+                      session: Session = Depends(db),
+                      x_admin_secret: str = Header(default=""),
+                      x_telegram_init_data: str = Header(default="")):
+    """Ajoute ou retire des euros et/ou des points à un utilisateur, avec historique."""
+    require_admin(x_admin_secret, x_telegram_init_data)
+
+    euro_delta = Decimal(payload.euro_delta).quantize(CENT, rounding=ROUND_HALF_UP)
+    points_delta = int(payload.points_delta)
+    if euro_delta == 0 and points_delta == 0:
+        raise HTTPException(400, "Indique un montant en euros ou un nombre de points à modifier.")
+
+    user = session.query(User).filter_by(telegram_id=telegram_id).with_for_update().first()
+    if not user:
+        raise HTTPException(404, "Utilisateur introuvable.")
+
+    current_balance = Decimal(user.euro_balance or 0).quantize(CENT)
+    current_points = int(user.points or 0)
+    new_balance = (current_balance + euro_delta).quantize(CENT)
+    new_points = current_points + points_delta
+    if new_balance < 0:
+        raise HTTPException(400, "Le solde en euros ne peut pas devenir négatif.")
+    if new_points < 0:
+        raise HTTPException(400, "Le nombre de points ne peut pas devenir négatif.")
+
+    user.euro_balance = new_balance
+    user.points = new_points
+    note = payload.note.strip() or "Ajustement administrateur"
+    details = []
+    if euro_delta:
+        details.append(f"Euros {euro_delta:+.2f} €")
+        session.add(Ledger(
+            user_id=user.id, amount_eur=euro_delta,
+            kind="admin_balance_adjustment", note=f"{note} — {euro_delta:+.2f} €"
+        ))
+    if points_delta:
+        details.append(f"Points {points_delta:+d}")
+        # Le ledger existant conserve aussi une trace des opérations sur points.
+        session.add(Ledger(
+            user_id=user.id, amount_eur=Decimal("0.00"),
+            kind="admin_points_adjustment", note=f"{note} — {points_delta:+d} point(s)"
+        ))
+
+    session.commit()
+    session.refresh(user)
+    return {
+        "ok": True,
+        "telegram_id": user.telegram_id,
+        "euro_delta": str(euro_delta),
+        "balance_eur": str(user.euro_balance),
+        "points_delta": points_delta,
+        "points": user.points,
+        "message": " et ".join(details) + " appliqué(s)."
+    }
+
 
 @app.post("/admin/users/{telegram_id}/vip")
 def set_vip(telegram_id: str, enabled: bool, days: int = 30, session: Session = Depends(db),
