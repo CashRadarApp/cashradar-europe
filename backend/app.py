@@ -110,6 +110,17 @@ class Ledger(Base):
     note = Column(String, default="")
     created_at = Column(DateTime, default=utc_now)
 
+class UserNotification(Base):
+    __tablename__ = "user_notifications"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    title = Column(String(120), nullable=False, default="Mouvement sur ton compte")
+    message = Column(String(500), nullable=False)
+    euro_delta = Column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    points_delta = Column(Integer, nullable=False, default=0)
+    is_read = Column(Boolean, nullable=False, default=False, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
 class VipPayment(Base):
     __tablename__ = "vip_payments"
     id = Column(Integer, primary_key=True)
@@ -622,6 +633,38 @@ def admin_withdrawal_status(withdrawal_id: int,status: str,session: Session=Depe
             session.add(Ledger(user_id=u.id,amount_eur=refund,kind="withdrawal_refund",note=f"Remboursement du retrait #{w.id} — demande refusée"))
     w.status=status; session.commit(); return {"ok":True,"status":w.status}
 
+@app.get("/notifications")
+def get_user_notifications(session: Session=Depends(db), user: User=Depends(current_user)):
+    rows = session.query(UserNotification).filter_by(
+        user_id=user.id, is_read=False
+    ).order_by(UserNotification.created_at.asc(), UserNotification.id.asc()).limit(20).all()
+    return {
+        "notifications": [
+            {
+                "id": row.id,
+                "title": row.title,
+                "message": row.message,
+                "euro_delta": str(row.euro_delta),
+                "points_delta": row.points_delta,
+                "created_at": as_utc(row.created_at).isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ]
+    }
+
+@app.post("/notifications/{notification_id}/read")
+def mark_user_notification_read(notification_id: int, session: Session=Depends(db),
+                                user: User=Depends(current_user)):
+    row = session.query(UserNotification).filter_by(
+        id=notification_id, user_id=user.id
+    ).first()
+    if not row:
+        raise HTTPException(404, "Notification introuvable.")
+    if not row.is_read:
+        row.is_read = True
+        session.commit()
+    return {"ok": True, "read": True}
+
 @app.get("/wallet")
 def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
     ledger=session.query(Ledger).filter_by(user_id=user.id).order_by(Ledger.created_at.desc()).limit(50).all()
@@ -769,6 +812,24 @@ def admin_adjust_user(telegram_id: str,payload: AdminUserAdjustmentIn,session: S
         details.append(f"Euros {euro:+.2f} €"); session.add(Ledger(user_id=u.id,amount_eur=euro,kind="admin_balance_adjustment",note=f"{note} — {euro:+.2f} €"))
     if points:
         details.append(f"Points {points:+d}"); session.add(Ledger(user_id=u.id,amount_eur=Decimal("0.00"),kind="admin_points_adjustment",note=f"{note} — {points:+d} point(s)"))
+
+    # Notification persistante : elle reste disponible jusqu'à son affichage
+    # puis son accusé de lecture explicite par le frontend.
+    change_lines = []
+    if euro:
+        verb = "ajoutés" if euro > 0 else "retirés"
+        change_lines.append(f"{abs(euro):.2f} € {verb} sur ton portefeuille")
+    if points:
+        verb = "ajoutés" if points > 0 else "retirés"
+        change_lines.append(f"{abs(points)} point(s) {verb}")
+    notification_message = f"Motif : {note}. " + " ; ".join(change_lines) + "."
+    session.add(UserNotification(
+        user_id=u.id,
+        title="Mouvement sur ton compte",
+        message=notification_message[:500],
+        euro_delta=euro,
+        points_delta=points,
+    ))
     session.commit(); session.refresh(u)
     return {"ok":True,"telegram_id":u.telegram_id,"euro_delta":str(euro),"balance_eur":str(u.euro_balance),
         "points_delta":points,"points":u.points,"message":" et ".join(details)+" appliqué(s)."}
