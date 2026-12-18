@@ -1,4 +1,4 @@
-import os, json, hmac, hashlib, time, urllib.parse, secrets, re
+import os, json, hmac, hashlib, time, urllib.parse, secrets, re, random, html
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
@@ -27,7 +27,6 @@ POINT_VALUE = Decimal(os.getenv("POINT_VALUE_EUR", "0.15"))
 MIN_WITHDRAWAL = max(Decimal(os.getenv("WITHDRAWAL_MIN_EUR", "2000")), Decimal("2000.00"))
 REF_BONUS = Decimal(os.getenv("REFERRAL_BONUS_EUR", "50"))
 REF_RATE = Decimal(os.getenv("REFERRAL_COMMISSION_RATE", "0.10"))
-# Les gains sont comptabilisés indépendamment de l'activation des demandes de retrait.
 WITHDRAWALS_ENABLED = os.getenv("ENABLE_REAL_REWARDS", "false").lower() == "true"
 VIP_PRICE_STARS = int(os.getenv("VIP_PRICE_STARS", "1500"))
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
@@ -47,16 +46,12 @@ def as_utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 def paris_day_start_utc(now=None):
-    """Début de la journée civile actuelle à Paris, converti en UTC."""
     local_now = (now or utc_now()).astimezone(PARIS_TZ)
-    local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    return local_midnight.astimezone(timezone.utc)
+    return local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
 
 def next_paris_midnight_utc(now=None):
-    """Prochain minuit à Paris, converti en UTC (heure d'été/hiver comprise)."""
     local_now = (now or utc_now()).astimezone(PARIS_TZ)
-    next_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-    return next_midnight.astimezone(timezone.utc)
+    return (local_now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).astimezone(timezone.utc)
 
 class User(Base):
     __tablename__ = "users"
@@ -82,6 +77,18 @@ class Quiz(Base):
     correct_index = Column(Integer, nullable=False)
     kind = Column(String, default="free")
     active = Column(Boolean, default=True)
+
+class QuizDailySelection(Base):
+    __tablename__ = "quiz_daily_selections"
+    id = Column(Integer, primary_key=True)
+    day_key = Column(String, nullable=False, index=True)
+    kind = Column(String, nullable=False)
+    quiz_id = Column(Integer, ForeignKey("quizzes.id"), nullable=False)
+    position = Column(Integer, nullable=False)
+    __table_args__ = (
+        UniqueConstraint("day_key", "kind", "quiz_id", name="uq_daily_quiz"),
+        UniqueConstraint("day_key", "kind", "position", name="uq_daily_quiz_position"),
+    )
 
 class Attempt(Base):
     __tablename__ = "attempts"
@@ -127,7 +134,7 @@ class Withdrawal(Base):
     created_at = Column(DateTime, default=utc_now)
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="Cache Radar API", version="0.5.1")
+app = FastAPI(title="Cache Radar API", version="0.6.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 def db():
@@ -183,10 +190,7 @@ def current_user(x_telegram_init_data: str = Header(default=""), session: Sessio
     return user
 
 def seed(session):
-    # Ne remplit la base qu'à la première installation. Les nouvelles questions
-    # doivent ensuite être ajoutées depuis l'administration, sans recycler les anciennes.
-    if session.query(Quiz).count():
-        return
+    # Conserve les questions déjà présentes ; n'ajoute que cinq questions de départ distinctes.
     samples = [
         ("Culture générale", "Quelle est la capitale de l'Italie ?", ["Rome", "Milan", "Naples", "Florence"], 0),
         ("Sciences", "Quelle planète est surnommée la planète rouge ?", ["Vénus", "Mars", "Jupiter", "Mercure"], 1),
@@ -194,10 +198,12 @@ def seed(session):
         ("Géographie", "Quel est le plus grand océan ?", ["Atlantique", "Indien", "Pacifique", "Arctique"], 2),
         ("Technologie", "Que signifie HTML ?", ["HyperText Markup Language", "High Transfer Machine Link", "Home Tool Markup Language", "Hyperlink Text Mode"], 0)
     ]
-    for index in range(45):
-        title, question, options, correct = samples[index % len(samples)]
-        session.add(Quiz(title=title, question=question, options_json=json.dumps(options, ensure_ascii=False),
-                         correct_index=correct, kind="vip" if index >= 15 else "free"))
+    existing = {q.question.strip().casefold() for q in session.query(Quiz.question).all()}
+    for index, (title, question, options, correct) in enumerate(samples):
+        if question.casefold() not in existing:
+            session.add(Quiz(title=title, question=question,
+                             options_json=json.dumps(options, ensure_ascii=False),
+                             correct_index=correct, kind="free" if index < 3 else "vip"))
     session.commit()
 
 with SessionLocal() as session:
@@ -218,28 +224,21 @@ class AdminQuizIn(BaseModel):
 
 class WithdrawalIn(BaseModel):
     amount_eur: Decimal = Field(gt=0)
-    # Valeurs acceptées : "iban" ou "paypal". Le champ destination reste
-    # compatible avec le formulaire actuel du frontend.
     method: str = Field(min_length=2, max_length=40)
     destination: str = Field(min_length=4, max_length=180)
-
 
 class AdminUserAdjustmentIn(BaseModel):
     euro_delta: Decimal = Field(default=Decimal("0"), ge=Decimal("-1000000000"), le=Decimal("1000000000"))
     points_delta: int = Field(default=0, ge=-1000000000, le=1000000000)
     note: str = Field(default="Ajustement administrateur", max_length=200)
 
-
 def normalize_withdrawal_destination(method, destination):
-    """Valide et normalise les coordonnées avant de les enregistrer."""
     method = (method or "").strip().lower().replace(" ", "_")
     aliases = {"iban": "iban", "bank": "iban", "bank_transfer": "iban",
-               "virement": "iban", "virement_bancaire": "iban",
-               "paypal": "paypal"}
+               "virement": "iban", "virement_bancaire": "iban", "paypal": "paypal"}
     method = aliases.get(method)
     if not method:
         raise HTTPException(400, "Choisis un moyen de retrait : IBAN ou PayPal.")
-
     destination = (destination or "").strip()
     if method == "iban":
         iban = re.sub(r"\s+", "", destination).upper()
@@ -253,7 +252,6 @@ def normalize_withdrawal_destination(method, destination):
         if remainder != 1:
             raise HTTPException(400, "La clé de contrôle de cet IBAN est invalide.")
         return method, iban
-
     email = destination.lower()
     if len(email) > 180 or not re.fullmatch(r"[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+", email, re.IGNORECASE):
         raise HTTPException(400, "Adresse e-mail PayPal invalide.")
@@ -263,7 +261,6 @@ def vip_is_active(user):
     return bool(user.vip and user.vip_until and as_utc(user.vip_until) > utc_now())
 
 def attempts_in_last_24h(session, user_id, kind):
-    """Nombre de réponses depuis le dernier minuit à Paris, pas sur 24 heures glissantes."""
     return session.query(Attempt).join(Quiz, Attempt.quiz_id == Quiz.id).filter(
         Attempt.user_id == user_id, Quiz.kind == kind,
         Attempt.created_at >= paris_day_start_utc()
@@ -285,6 +282,95 @@ def credit_referral_bonus(session, new_user_record, sponsor):
         session.add(Ledger(user_id=beneficiary.id, amount_eur=REF_BONUS,
                            kind="referral_bonus", note=note))
 
+# Banque externe française : les questions sont importées une fois, conservées en base,
+# puis distribuées par lots quotidiens sans répéter les lots récemment servis.
+QUIZZAPI_CATEGORIES = (
+    "culture_generale", "histoire", "geographie", "science", "art_litterature",
+    "tv_cinema", "sport", "musique", "jeux_videos", "gastronomie"
+)
+QUIZZAPI_DIFFICULTIES = ("facile", "moyen", "difficile")
+
+def import_external_quizzes(session, kind, minimum_needed):
+    """Essaie d'alimenter la banque depuis QuizzAPI FR ; l'app reste utilisable hors ligne."""
+    current_count = session.query(Quiz).filter_by(kind=kind, active=True).count()
+    if current_count >= minimum_needed:
+        return 0
+    imported = 0
+    existing = {q.strip().casefold() for (q,) in session.query(Quiz.question).all()}
+    # Un petit nombre d'appels par demande évite de solliciter excessivement le service tiers.
+    for category in QUIZZAPI_CATEGORIES:
+        for difficulty in QUIZZAPI_DIFFICULTIES:
+            if current_count + imported >= minimum_needed:
+                session.commit()
+                return imported
+            try:
+                response = httpx.get(
+                    "https://quizzapi.fr/api/v2/quiz",
+                    params={"limit": 50, "category": category, "difficulty": difficulty},
+                    timeout=8.0
+                )
+                response.raise_for_status()
+                payload = response.json()
+                questions = payload.get("quizzes", []) if isinstance(payload, dict) else []
+                for item in questions:
+                    question = html.unescape(str(item.get("question", "")).strip())
+                    answer_text = html.unescape(str(item.get("answer", "")).strip())
+                    bad = [html.unescape(str(x).strip()) for x in item.get("badAnswers", []) if str(x).strip()]
+                    if not question or not answer_text or len(bad) < 3:
+                        continue
+                    normalized = question.casefold()
+                    if normalized in existing:
+                        continue
+                    options = [answer_text] + bad[:3]
+                    random.shuffle(options)
+                    correct_index = options.index(answer_text)
+                    title = str(item.get("category") or category).replace("_", " ").title()
+                    session.add(Quiz(
+                        title=title, question=question,
+                        options_json=json.dumps(options, ensure_ascii=False),
+                        correct_index=correct_index, kind=kind, active=True
+                    ))
+                    existing.add(normalized)
+                    imported += 1
+                    if current_count + imported >= minimum_needed:
+                        break
+                session.commit()
+            except Exception as exc:
+                session.rollback()
+                print(f"Import QuizzAPI ({category}/{difficulty}) indisponible: {exc}")
+            if current_count + imported >= minimum_needed:
+                return imported
+    return imported
+
+def get_daily_quiz_ids(session, kind, limit, day_key):
+    selected = session.query(QuizDailySelection).filter_by(day_key=day_key, kind=kind).order_by(
+        QuizDailySelection.position.asc()
+    ).all()
+    if selected:
+        return [row.quiz_id for row in selected]
+
+    # On vise une réserve suffisante pour ne pas recycler les mêmes questions chaque jour.
+    import_external_quizzes(session, kind, limit * 20)
+    recently_used = session.query(QuizDailySelection.quiz_id).filter(
+        QuizDailySelection.kind == kind,
+        QuizDailySelection.day_key >= (datetime.now(PARIS_TZ).date() - timedelta(days=90)).isoformat()
+    ).all()
+    excluded_ids = {row[0] for row in recently_used}
+    candidates = session.query(Quiz).filter_by(kind=kind, active=True).all()
+    fresh = [quiz for quiz in candidates if quiz.id not in excluded_ids]
+    if len(fresh) < limit:
+        # Si la banque est encore petite, autorise les plus anciens quiz non servis récemment
+        # avant de réutiliser une question déjà proposée au cours des 90 derniers jours.
+        fresh = [quiz for quiz in candidates if quiz.id not in {
+            row[0] for row in session.query(QuizDailySelection.quiz_id).filter_by(kind=kind, day_key=day_key).all()
+        }]
+    random.shuffle(fresh)
+    chosen = fresh[:limit]
+    for position, quiz in enumerate(chosen):
+        session.add(QuizDailySelection(day_key=day_key, kind=kind, quiz_id=quiz.id, position=position))
+    session.commit()
+    return [quiz.id for quiz in chosen]
+
 @app.get("/health")
 def health():
     return {"ok": True, "service": "Cache Radar API"}
@@ -304,18 +390,19 @@ def quizzes(kind: str = "free", session: Session = Depends(db), user: User = Dep
     if kind == "vip" and not vip_is_active(user):
         return {"locked": True, "join_url": VIP_JOIN_URL, "quizzes": []}
     limit = 15 if kind == "free" else 30
-    cutoff = paris_day_start_utc()
+    now = utc_now()
+    day_key = now.astimezone(PARIS_TZ).date().isoformat()
     used = attempts_in_last_24h(session, user.id, kind)
     remaining = max(0, limit - used)
+    selected_ids = get_daily_quiz_ids(session, kind, limit, day_key) if remaining else []
     answered_ids = {row[0] for row in session.query(Attempt.quiz_id).join(
         Quiz, Attempt.quiz_id == Quiz.id
     ).filter(Attempt.user_id == user.id, Quiz.kind == kind,
-             Attempt.created_at >= cutoff).all()}
-    query = session.query(Quiz).filter_by(kind=kind, active=True)
-    if answered_ids:
-        query = query.filter(~Quiz.id.in_(answered_ids))
-    rows = query.order_by(Quiz.id.desc()).limit(remaining).all()
-    next_reset = next_paris_midnight_utc().isoformat()
+             Attempt.created_at >= paris_day_start_utc(now)).all()}
+    rows = session.query(Quiz).filter(Quiz.id.in_(selected_ids), Quiz.active.is_(True)).all() if selected_ids else []
+    rows = [q for q in rows if q.id not in answered_ids]
+    rows.sort(key=lambda q: selected_ids.index(q.id))
+    next_reset = next_paris_midnight_utc(now).isoformat()
     return {
         "locked": False, "limit": limit, "completed": used, "remaining": remaining,
         "renewal_hours": 24, "renewal_timezone": "Europe/Paris",
@@ -348,7 +435,6 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db),
     paris_day_key = now.astimezone(PARIS_TZ).date().isoformat()
     session.add(Attempt(user_id=user.id, quiz_id=quiz.id, correct=correct,
                         created_at=now, day_key=paris_day_key))
-
     reward = Decimal("0.00")
     commission = Decimal("0.00")
     if correct:
@@ -366,7 +452,6 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db),
                     session.add(Ledger(user_id=sponsor.id, amount_eur=commission,
                                        kind="referral_commission",
                                        note=f"Commission 10 % — filleul {user.telegram_id}"))
-
     session.commit()
     session.refresh(user)
     completed = attempts_in_last_24h(session, user.id, quiz.kind)
@@ -544,14 +629,11 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
     return {"ok": True, "ignored": True}
 
 def require_admin(secret="", init_data=""):
-    # L'accès Telegram est prioritaire : un compte non autorisé ne peut pas
-    # contourner le refus en fournissant également un ancien mot de passe.
     if init_data:
         tg = verify_init_data(init_data)
         if str(tg.get("id", "")) in ADMIN_TELEGRAM_IDS:
             return tg
         raise HTTPException(403, "Accès administrateur refusé.")
-    # Compatibilité avec l'ancien accès par secret, uniquement s'il est configuré.
     if (secret and ADMIN_SECRET and ADMIN_SECRET != "change-me"
             and secrets.compare_digest(secret, ADMIN_SECRET)):
         return None
@@ -662,8 +744,6 @@ def request_withdrawal(payload: WithdrawalIn, session: Session = Depends(db),
     if amount < MIN_WITHDRAWAL:
         raise HTTPException(400, f"Le retrait minimum est de {MIN_WITHDRAWAL} €.")
     method, destination = normalize_withdrawal_destination(payload.method, payload.destination)
-    # Verrouille le compte sur les bases qui prennent en charge FOR UPDATE afin
-    # d'éviter deux demandes simultanées utilisant le même solde.
     locked_user = session.query(User).filter_by(id=user.id).with_for_update().first()
     if not locked_user:
         raise HTTPException(404, "Compte introuvable.")
@@ -686,18 +766,14 @@ def admin_adjust_user(telegram_id: str, payload: AdminUserAdjustmentIn,
                       session: Session = Depends(db),
                       x_admin_secret: str = Header(default=""),
                       x_telegram_init_data: str = Header(default="")):
-    """Ajoute ou retire des euros et/ou des points à un utilisateur, avec historique."""
     require_admin(x_admin_secret, x_telegram_init_data)
-
     euro_delta = Decimal(payload.euro_delta).quantize(CENT, rounding=ROUND_HALF_UP)
     points_delta = int(payload.points_delta)
     if euro_delta == 0 and points_delta == 0:
         raise HTTPException(400, "Indique un montant en euros ou un nombre de points à modifier.")
-
     user = session.query(User).filter_by(telegram_id=telegram_id).with_for_update().first()
     if not user:
         raise HTTPException(404, "Utilisateur introuvable.")
-
     current_balance = Decimal(user.euro_balance or 0).quantize(CENT)
     current_points = int(user.points or 0)
     new_balance = (current_balance + euro_delta).quantize(CENT)
@@ -706,37 +782,23 @@ def admin_adjust_user(telegram_id: str, payload: AdminUserAdjustmentIn,
         raise HTTPException(400, "Le solde en euros ne peut pas devenir négatif.")
     if new_points < 0:
         raise HTTPException(400, "Le nombre de points ne peut pas devenir négatif.")
-
     user.euro_balance = new_balance
     user.points = new_points
     note = payload.note.strip() or "Ajustement administrateur"
     details = []
     if euro_delta:
         details.append(f"Euros {euro_delta:+.2f} €")
-        session.add(Ledger(
-            user_id=user.id, amount_eur=euro_delta,
-            kind="admin_balance_adjustment", note=f"{note} — {euro_delta:+.2f} €"
-        ))
+        session.add(Ledger(user_id=user.id, amount_eur=euro_delta,
+                           kind="admin_balance_adjustment", note=f"{note} — {euro_delta:+.2f} €"))
     if points_delta:
         details.append(f"Points {points_delta:+d}")
-        # Le ledger existant conserve aussi une trace des opérations sur points.
-        session.add(Ledger(
-            user_id=user.id, amount_eur=Decimal("0.00"),
-            kind="admin_points_adjustment", note=f"{note} — {points_delta:+d} point(s)"
-        ))
-
+        session.add(Ledger(user_id=user.id, amount_eur=Decimal("0.00"),
+                           kind="admin_points_adjustment", note=f"{note} — {points_delta:+d} point(s)"))
     session.commit()
     session.refresh(user)
-    return {
-        "ok": True,
-        "telegram_id": user.telegram_id,
-        "euro_delta": str(euro_delta),
-        "balance_eur": str(user.euro_balance),
-        "points_delta": points_delta,
-        "points": user.points,
-        "message": " et ".join(details) + " appliqué(s)."
-    }
-
+    return {"ok": True, "telegram_id": user.telegram_id, "euro_delta": str(euro_delta),
+            "balance_eur": str(user.euro_balance), "points_delta": points_delta,
+            "points": user.points, "message": " et ".join(details) + " appliqué(s)."}
 
 @app.post("/admin/users/{telegram_id}/vip")
 def set_vip(telegram_id: str, enabled: bool, days: int = 30, session: Session = Depends(db),
