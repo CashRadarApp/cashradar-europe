@@ -1,4 +1,4 @@
-import os, json, hmac, hashlib, time, urllib.parse, secrets
+import os, json, hmac, hashlib, time, urllib.parse, secrets, re
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
@@ -24,7 +24,7 @@ VIP_JOIN_URL = os.getenv("VIP_JOIN_URL", "https://t.me/")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://cashradar-frontend.onrender.com").rstrip("/")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "CashRadarEuropeBot").lstrip("@")
 POINT_VALUE = Decimal(os.getenv("POINT_VALUE_EUR", "0.15"))
-MIN_WITHDRAWAL = Decimal(os.getenv("WITHDRAWAL_MIN_EUR", "2000"))
+MIN_WITHDRAWAL = max(Decimal(os.getenv("WITHDRAWAL_MIN_EUR", "2000")), Decimal("2000.00"))
 REF_BONUS = Decimal(os.getenv("REFERRAL_BONUS_EUR", "50"))
 REF_RATE = Decimal(os.getenv("REFERRAL_COMMISSION_RATE", "0.10"))
 # Les gains sont comptabilisés indépendamment de l'activation des demandes de retrait.
@@ -218,8 +218,40 @@ class AdminQuizIn(BaseModel):
 
 class WithdrawalIn(BaseModel):
     amount_eur: Decimal = Field(gt=0)
+    # Valeurs acceptées : "iban" ou "paypal". Le champ destination reste
+    # compatible avec le formulaire actuel du frontend.
     method: str = Field(min_length=2, max_length=40)
     destination: str = Field(min_length=4, max_length=180)
+
+
+def normalize_withdrawal_destination(method, destination):
+    """Valide et normalise les coordonnées avant de les enregistrer."""
+    method = (method or "").strip().lower().replace(" ", "_")
+    aliases = {"iban": "iban", "bank": "iban", "bank_transfer": "iban",
+               "virement": "iban", "virement_bancaire": "iban",
+               "paypal": "paypal"}
+    method = aliases.get(method)
+    if not method:
+        raise HTTPException(400, "Choisis un moyen de retrait : IBAN ou PayPal.")
+
+    destination = (destination or "").strip()
+    if method == "iban":
+        iban = re.sub(r"\s+", "", destination).upper()
+        if not re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}", iban):
+            raise HTTPException(400, "IBAN invalide. Vérifie le pays, la clé et le numéro.")
+        rearranged = iban[4:] + iban[:4]
+        numeric = "".join(str(ord(char) - 55) if char.isalpha() else char for char in rearranged)
+        remainder = 0
+        for digit in numeric:
+            remainder = (remainder * 10 + int(digit)) % 97
+        if remainder != 1:
+            raise HTTPException(400, "La clé de contrôle de cet IBAN est invalide.")
+        return method, iban
+
+    email = destination.lower()
+    if len(email) > 180 or not re.fullmatch(r"[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+", email, re.IGNORECASE):
+        raise HTTPException(400, "Adresse e-mail PayPal invalide.")
+    return method, email
 
 def vip_is_active(user):
     return bool(user.vip and user.vip_until and as_utc(user.vip_until) > utc_now())
@@ -585,13 +617,17 @@ def admin_withdrawal_status(withdrawal_id: int, status: str, session: Session = 
         raise HTTPException(404, "Demande introuvable.")
     if withdrawal.status in ("paid", "rejected"):
         raise HTTPException(409, "Cette demande est déjà clôturée.")
+    if status == "approved" and withdrawal.status != "pending":
+        raise HTTPException(409, "Seule une demande en attente peut être approuvée.")
+    if status == "paid" and withdrawal.status != "approved":
+        raise HTTPException(409, "Approuve la demande avant de confirmer le paiement réel.")
     if status == "rejected":
-        user = session.query(User).filter_by(id=withdrawal.user_id).first()
+        user = session.query(User).filter_by(id=withdrawal.user_id).with_for_update().first()
         if user:
             refund = Decimal(withdrawal.amount_eur).quantize(CENT)
             user.euro_balance = (Decimal(user.euro_balance or 0) + refund).quantize(CENT)
             session.add(Ledger(user_id=user.id, amount_eur=refund, kind="withdrawal_refund",
-                               note=f"Remboursement du retrait #{withdrawal.id}"))
+                               note=f"Remboursement du retrait #{withdrawal.id} — demande refusée"))
     withdrawal.status = status
     session.commit()
     return {"ok": True, "status": withdrawal.status}
@@ -619,17 +655,25 @@ def request_withdrawal(payload: WithdrawalIn, session: Session = Depends(db),
     amount = payload.amount_eur.quantize(CENT, rounding=ROUND_HALF_UP)
     if amount < MIN_WITHDRAWAL:
         raise HTTPException(400, f"Le retrait minimum est de {MIN_WITHDRAWAL} €.")
-    if amount > Decimal(user.euro_balance or 0):
+    method, destination = normalize_withdrawal_destination(payload.method, payload.destination)
+    # Verrouille le compte sur les bases qui prennent en charge FOR UPDATE afin
+    # d'éviter deux demandes simultanées utilisant le même solde.
+    locked_user = session.query(User).filter_by(id=user.id).with_for_update().first()
+    if not locked_user:
+        raise HTTPException(404, "Compte introuvable.")
+    if amount > Decimal(locked_user.euro_balance or 0):
         raise HTTPException(400, "Solde insuffisant.")
-    user.euro_balance = (Decimal(user.euro_balance or 0) - amount).quantize(CENT)
-    withdrawal = Withdrawal(user_id=user.id, amount_eur=amount, method=payload.method,
-                            destination=payload.destination, status="pending")
+    locked_user.euro_balance = (Decimal(locked_user.euro_balance or 0) - amount).quantize(CENT)
+    withdrawal = Withdrawal(user_id=locked_user.id, amount_eur=amount, method=method,
+                            destination=destination, status="pending")
     session.add(withdrawal)
-    session.add(Ledger(user_id=user.id, amount_eur=-amount, kind="withdrawal_request",
-                       note="Demande de retrait enregistrée — paiement manuel à effectuer"))
+    session.flush()
+    session.add(Ledger(user_id=locked_user.id, amount_eur=-amount, kind="withdrawal_request",
+                       note=f"Demande de retrait #{withdrawal.id} — paiement manuel à effectuer"))
     session.commit()
-    return {"ok": True, "status": "pending",
-            "message": "Demande enregistrée. Le paiement sera effectué manuellement par l'administration ; ce statut ne confirme pas un virement."}
+    session.refresh(withdrawal)
+    return {"ok": True, "withdrawal_id": withdrawal.id, "status": "pending",
+            "message": "Demande enregistrée. L'administration vérifiera les coordonnées et effectuera le virement IBAN ou le paiement PayPal manuellement. Le statut payé ne sera indiqué qu'après le paiement réel."}
 
 @app.post("/admin/users/{telegram_id}/vip")
 def set_vip(telegram_id: str, enabled: bool, days: int = 30, session: Session = Depends(db),
