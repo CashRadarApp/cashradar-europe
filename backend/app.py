@@ -156,7 +156,7 @@ class FlameClaim(Base):
 FLAME_REWARDS = tuple(Decimal(value) for value in ("5.00", "10.00", "15.00", "20.00", "25.00", "30.00", "50.00"))
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="Cache Radar API", version="0.8.0")
+app = FastAPI(title="Cache Radar API", version="0.8.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 def db():
@@ -386,6 +386,31 @@ def get_daily_quiz_ids(session, kind, limit, day_key):
 
 @app.get("/health")
 def health(): return {"ok": True, "service": "Cache Radar API"}
+
+# Configure le webhook Telegram automatiquement à chaque démarrage du service Render.
+@app.on_event("startup")
+async def configure_telegram_webhook():
+    if not BOT_TOKEN:
+        print("Webhook Telegram non configuré : BOT_TOKEN est absent.")
+        return
+    if not TELEGRAM_WEBHOOK_SECRET:
+        print("Webhook Telegram non configuré : TELEGRAM_WEBHOOK_SECRET est absent.")
+        return
+
+    base_url = (os.getenv("RENDER_EXTERNAL_URL") or "https://cash-radar-europe.onrender.com").rstrip("/")
+    webhook_url = f"{base_url}/telegram/webhook"
+    try:
+        result = await telegram_call("setWebhook", {
+            "url": webhook_url,
+            "secret_token": TELEGRAM_WEBHOOK_SECRET,
+            "allowed_updates": ["message", "edited_message", "pre_checkout_query"],
+            "drop_pending_updates": False,
+        })
+        print(f"Webhook Telegram configuré : {webhook_url} (résultat={result})")
+    except Exception as exc:
+        # Ne bloque pas le démarrage de l'API si Telegram est temporairement indisponible.
+        print(f"Échec de configuration du webhook Telegram : {exc}")
+
 @app.post("/auth/telegram")
 def auth_telegram(x_telegram_init_data: str = Header(default=""), session: Session = Depends(db)):
     return profile(current_user(x_telegram_init_data, session))
@@ -441,7 +466,7 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db), user
                 commission = (reward*REF_RATE).quantize(CENT,rounding=ROUND_HALF_UP)
                 if commission:
                     sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0)+commission).quantize(CENT)
-                    session.add(Ledger(user_id=sponsor.id, amount_eur=commission, kind="referral_commission",
+                    session.add(Ledger(user_id=sponsor.id,amount_eur=commission,kind="referral_commission",
                         note=f"Commission {REF_RATE*100:g} % — filleul {user.telegram_id}"))
     try: session.commit()
     except IntegrityError:
