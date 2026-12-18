@@ -678,6 +678,69 @@ def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
         "withdrawals":[{"id":x.id,"amount_eur":str(x.amount_eur),"status":x.status,"method":x.method,
             "destination":x.destination,"date":as_utc(x.created_at).isoformat()} for x in withdrawals]}
 
+
+@app.get("/activity")
+def public_activity(session: Session = Depends(db)):
+    """Retourne uniquement des récompenses réellement créditées et des retraits payés."""
+    labels = {
+        "quiz_reward": ("gain", "Gain de quiz"),
+        "points_conversion": ("gain", "Conversion de points"),
+        "daily_flame_reward": ("flame", "Flamme récupérée"),
+        "telegram_subscription_mission": ("gain", "Mission Telegram"),
+        "referral_bonus": ("gain", "Bonus de parrainage"),
+        "referral_commission": ("gain", "Commission de parrainage"),
+    }
+    events = []
+
+    ledger_rows = (
+        session.query(Ledger, User)
+        .join(User, Ledger.user_id == User.id)
+        .filter(Ledger.amount_eur > 0)
+        .order_by(Ledger.created_at.desc(), Ledger.id.desc())
+        .limit(100)
+        .all()
+    )
+    for entry, account in ledger_rows:
+        definition = labels.get(entry.kind)
+        if not definition:
+            continue
+        event_type, label = definition
+        events.append({
+            "username": ("@" + account.username.lstrip("@")) if account.username else "Un membre",
+            "event_type": event_type,
+            "label": label,
+            "amount_eur": str(Decimal(entry.amount_eur).quantize(CENT)),
+            "created_at": as_utc(entry.created_at).isoformat() if entry.created_at else None,
+            "_sort": as_utc(entry.created_at) if entry.created_at else datetime.min.replace(tzinfo=timezone.utc),
+            "_id": entry.id,
+        })
+
+    # Une demande n'est jamais présentée comme un paiement : seul le statut paid apparaît.
+    paid_rows = (
+        session.query(Withdrawal, User)
+        .join(User, Withdrawal.user_id == User.id)
+        .filter(Withdrawal.status == "paid")
+        .order_by(Withdrawal.created_at.desc(), Withdrawal.id.desc())
+        .limit(100)
+        .all()
+    )
+    for withdrawal, account in paid_rows:
+        events.append({
+            "username": ("@" + account.username.lstrip("@")) if account.username else "Un membre",
+            "event_type": "withdrawal",
+            "label": "Retrait effectué",
+            "amount_eur": str(Decimal(withdrawal.amount_eur).quantize(CENT)),
+            "created_at": as_utc(withdrawal.created_at).isoformat() if withdrawal.created_at else None,
+            "_sort": as_utc(withdrawal.created_at) if withdrawal.created_at else datetime.min.replace(tzinfo=timezone.utc),
+            "_id": withdrawal.id,
+        })
+
+    events.sort(key=lambda item: (item["_sort"], item["_id"]), reverse=True)
+    for item in events[:20]:
+        item.pop("_sort", None)
+        item.pop("_id", None)
+    return events[:20]
+
 @app.get("/missions/telegram/status")
 def telegram_mission_status(session: Session=Depends(db),user: User=Depends(current_user)):
     claim = session.query(TelegramMissionClaim).filter_by(user_id=user.id).first()
