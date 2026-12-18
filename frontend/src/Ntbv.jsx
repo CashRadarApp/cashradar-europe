@@ -1,0 +1,502 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Radar, Wallet, Users, Crown, House, Gamepad2, UserRound, ArrowUpRight,
+  Lock, CheckCircle2, Copy, Clock3, Gift, ChevronRight, Coins,
+  ShieldCheck, Star, RefreshCw
+} from 'lucide-react';
+import './style.css';
+
+const API = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const BOT_USERNAME = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || '';
+
+function App() {
+  const tg = window.Telegram?.WebApp;
+  const init = tg?.initData || '';
+  const demo = !init;
+
+  const [tab, setTab] = useState('home');
+  const [user, setUser] = useState({
+    telegram_id: '—', username: 'Visiteur', first_name: 'Bienvenue',
+    vip: false, vip_until: null, points: 0, balance_eur: '0.00',
+    referral_code: 'CR-DEMO'
+  });
+  const [quizzes, setQuizzes] = useState([]);
+  const [kind, setKind] = useState('free');
+  const [locked, setLocked] = useState(false);
+  const [quizLimit, setQuizLimit] = useState(15);
+  const [quizRemaining, setQuizRemaining] = useState(15);
+  const [quizCompleted, setQuizCompleted] = useState(0);
+  const [nextRenewalAt, setNextRenewalAt] = useState(null);
+  const [clockNow, setClockNow] = useState(Date.now());
+  const [wallet, setWallet] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [answer, setAnswer] = useState(null);
+  const [refCode, setRefCode] = useState('');
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawMethod, setWithdrawMethod] = useState('');
+  const [withdrawDestination, setWithdrawDestination] = useState('');
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Telegram-Init-Data': init
+  };
+
+  async function api(path, opts = {}) {
+    if (demo) {
+      throw new Error('Ouvre cette Mini App depuis Telegram pour connecter ton compte.');
+    }
+    let response;
+    try {
+      response = await fetch(API + path, {
+        ...opts,
+        headers: { ...headers, ...(opts.headers || {}) }
+      });
+    } catch {
+      throw new Error('Serveur inaccessible. Vérifie la connexion et réessaie.');
+    }
+
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error('Réponse invalide du serveur.');
+    }
+    if (!response.ok) {
+      throw new Error(data.detail || 'Une erreur est survenue.');
+    }
+    return data;
+  }
+
+  async function loadMe() {
+    if (demo) return;
+    try {
+      const data = await api('/me');
+      setUser(data);
+    } catch (error) {
+      flash(error.message);
+    }
+  }
+
+  async function loadQuizzes(requestedKind = kind) {
+    setKind(requestedKind);
+    setSelected(null);
+    setAnswer(null);
+    try {
+      const data = await api('/quizzes?kind=' + requestedKind);
+      setLocked(!!data.locked);
+      setQuizzes(data.quizzes || []);
+      const limit = Number(data.limit || (requestedKind === 'vip' ? 30 : 15));
+      const completed = Number(data.completed ?? Math.max(0, limit - Number(data.remaining ?? limit)));
+      setQuizLimit(limit);
+      setQuizCompleted(completed);
+      setQuizRemaining(Number(data.remaining ?? Math.max(0, limit - completed)));
+      setNextRenewalAt(data.next_renewal_at || data.next_reset_at || null);
+    } catch (error) {
+      setQuizzes([]);
+      setQuizCompleted(0);
+      setQuizRemaining(0);
+      setNextRenewalAt(null);
+      setLocked(requestedKind === 'vip' && !user.vip);
+      if (!demo) flash(error.message);
+    }
+  }
+
+  async function loadWallet() {
+    try {
+      const data = await api('/wallet');
+      setWallet(data);
+    } catch (error) {
+      setWallet({
+        balance_eur: user.balance_eur,
+        points: user.points,
+        point_value_eur: '0.15',
+        minimum_withdrawal_eur: '2000',
+        withdrawals_enabled: false,
+        ledger: [],
+        withdrawals: []
+      });
+      if (!demo) flash(error.message);
+    }
+  }
+
+  useEffect(() => {
+    tg?.ready();
+    tg?.expand();
+    loadMe();
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'quiz') loadQuizzes('free');
+    if (tab === 'vip') loadQuizzes('vip');
+    if (tab === 'wallet') loadWallet();
+  }, [tab]);
+
+  // Horloge locale de l'appareil : l'instant de renouvellement vient du serveur
+  // et correspond au prochain minuit dans le fuseau Europe/Paris.
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!nextRenewalAt || demo || (tab !== 'quiz' && tab !== 'vip')) return undefined;
+    const target = new Date(nextRenewalAt).getTime();
+    if (!Number.isFinite(target)) return undefined;
+    let refreshed = false;
+    const timer = window.setInterval(() => {
+      if (!refreshed && Date.now() >= target) {
+        refreshed = true;
+        loadQuizzes(kind);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [nextRenewalAt, kind, tab, demo]);
+
+  function flash(message) {
+    setNotice(message);
+    window.setTimeout(() => setNotice(current => current === message ? '' : current), 3500);
+  }
+
+  async function submitAnswer() {
+    if (!selected || answer === null || busy) return;
+    setBusy(true);
+    try {
+      const data = await api('/quizzes/' + selected.id + '/answer', {
+        method: 'POST',
+        body: JSON.stringify({ option_index: answer })
+      });
+      flash((data.correct ? 'Bonne réponse ! ' : 'Réponse enregistrée. ') + '+1 point et +0,15 €');
+      setSelected(null);
+      setAnswer(null);
+      await Promise.all([loadMe(), loadQuizzes(kind)]);
+      if (tab === 'wallet') await loadWallet();
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function subscribeVip() {
+    setBusy(true);
+    try {
+      const data = await api('/vip/create-invoice', {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      if (tg?.openInvoice) {
+        tg.openInvoice(data.invoice_url, async status => {
+          if (status === 'paid') {
+            flash('Paiement confirmé. Actualisation de ton accès VIP…');
+            await loadMe();
+            await loadQuizzes('vip');
+            setTab('vip');
+          } else if (status === 'failed') {
+            flash('Le paiement a échoué. Tu peux réessayer.');
+          } else if (status === 'cancelled') {
+            flash('Paiement annulé.');
+          }
+        });
+      } else {
+        window.location.href = data.invoice_url;
+      }
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyReferral() {
+    if (!refCode.trim()) {
+      flash('Saisis un code de parrainage.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api('/referrals/apply', {
+        method: 'POST',
+        body: JSON.stringify({ code: refCode.trim().toUpperCase() })
+      });
+      flash(data.message || 'Code de parrainage enregistré.');
+      setRefCode('');
+      await loadMe();
+      await loadWallet();
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestWithdrawal() {
+    if (!withdrawAmount || !withdrawMethod.trim() || !withdrawDestination.trim()) {
+      flash('Complète le montant, le moyen de paiement et la destination.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api('/withdrawals', {
+        method: 'POST',
+        body: JSON.stringify({
+          amount_eur: withdrawAmount,
+          method: withdrawMethod.trim(),
+          destination: withdrawDestination.trim()
+        })
+      });
+      flash(data.message || 'Demande enregistrée. Le paiement sera effectué manuellement après vérification.');
+      setWithdrawAmount('');
+      setWithdrawMethod('');
+      setWithdrawDestination('');
+      await Promise.all([loadMe(), loadWallet()]);
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function copyReferralCode() {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(user.referral_code)
+        .then(() => flash('Code copié !'))
+        .catch(() => flash('Copie impossible : ' + user.referral_code));
+    } else {
+      flash('Ton code : ' + user.referral_code);
+    }
+  }
+
+  function shareReferral() {
+    if (!BOT_USERNAME) {
+      copyReferralCode();
+      flash('Code copié. Le lien du bot sera disponible après configuration.');
+      return;
+    }
+    const url = 'https://t.me/' + BOT_USERNAME + '?start=' + encodeURIComponent(user.referral_code);
+    const shareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(url);
+    if (tg?.openTelegramLink) tg.openTelegramLink(shareUrl);
+    else window.open(shareUrl, '_blank', 'noopener,noreferrer');
+  }
+
+  const displayName = user.username
+    ? '@' + user.username
+    : (user.first_name || 'Utilisateur');
+  const progress = quizLimit ? Math.min(100, (quizCompleted / quizLimit) * 100) : 0;
+  const pointValue = Number(wallet?.point_value_eur ?? '0.15');
+  const withdrawalsEnabled = !!wallet?.withdrawals_enabled;
+  const renewalTimestamp = nextRenewalAt ? new Date(nextRenewalAt).getTime() : NaN;
+  const secondsUntilRenewal = Number.isFinite(renewalTimestamp)
+    ? Math.max(0, Math.floor((renewalTimestamp - clockNow) / 1000))
+    : null;
+  const countdownText = secondsUntilRenewal === null
+    ? 'En attente de synchronisation'
+    : `${String(Math.floor(secondsUntilRenewal / 3600)).padStart(2, '0')}:${String(Math.floor((secondsUntilRenewal % 3600) / 60)).padStart(2, '0')}:${String(secondsUntilRenewal % 60).padStart(2, '0')}`;
+  const nextRenewalText = nextRenewalAt
+    ? new Date(nextRenewalAt).toLocaleString('fr-FR', {
+        timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short'
+      })
+    : 'minuit, heure de Paris';
+
+  return (
+    <div className="app">
+      <header>
+        <div className="brand">
+          <div className="logo"><Radar size={25} /></div>
+          <div><b> CACHE <em>RADAR</em></b><small>TON ESPACE QUIZ & RÉCOMPENSES</small></div>
+        </div>
+        <div className="online"><i /> EN LIGNE</div>
+      </header>
+
+      {notice && <div className="toast" role="status" onClick={() => setNotice('')}>{notice}</div>}
+      {demo && <div className="demo">APERÇU — ouvre depuis Telegram pour connecter ton vrai compte</div>}
+
+      {tab === 'home' && <>
+        <section className="welcome">
+          <div className="eyebrow">TABLEAU DE BORD</div>
+          <h1>Salut, {user.first_name || 'toi'} <span>✦</span></h1>
+          <p>Prêt à relever les défis du jour ?</p>
+        </section>
+        <div className="balance-grid">
+          <div className="balance-card">
+            <span>Solde comptabilisé</span>
+            <strong>{Number(user.balance_eur || 0).toFixed(2).replace('.', ',')} €</strong>
+            <small><Wallet size={13} /> Portefeuille · retrait dès 2 000 €</small>
+          </div>
+          <div className="balance-card points">
+            <span>Mes points</span>
+            <strong>{user.points} <small>pts</small></strong>
+            <small><Coins size={13} /> 1 quiz répondu = 1 point + 0,15 €</small>
+          </div>
+        </div>
+        <div className="user-strip">
+          <div className="avatar">{(user.first_name || 'C').slice(0, 1).toUpperCase()}</div>
+          <div className="user-info"><b>{displayName}</b><small>ID Telegram : {user.telegram_id}</small></div>
+          <ShieldCheck size={18} className="verified" />
+        </div>
+        <section className="section-head">
+          <div><span className="eyebrow">À TOI DE JOUER</span><h2>Les quiz du jour</h2></div>
+          <span className="reset"><RefreshCw size={13} /> MINUIT</span>
+        </section>
+        <div className="quiz-tile" onClick={() => setTab('quiz')}>
+          <div className="tile-icon"><Gamepad2 /></div>
+          <div className="tile-text">
+            <b>Quiz gratuits</b><small>15 questions renouvelées chaque jour à minuit (heure de Paris)</small>
+            <span className="progress"><i style={{ width: '0%' }} /></span>
+          </div>
+          <ChevronRight />
+        </div>
+        <div className="vip-tile" onClick={() => setTab('vip')}>
+          <div className="crown"><Crown size={24} /></div>
+          <div className="tile-text">
+            <b>Espace VIP</b><small>30 quiz supplémentaires, renouvelés chaque jour à minuit</small>
+            <span className="vip-cta">{user.vip ? 'Accéder au VIP' : 'Découvrir le VIP'} <ArrowUpRight size={14} /></span>
+          </div>
+          <Lock size={18} />
+        </div>
+        <p className="fineprint">Chaque quiz répondu rapporte 1 point et 0,15 €, quelle que soit la réponse. Le solde est comptabilisé dans ton portefeuille ; un retrait reste soumis au seuil et à la vérification.</p>
+      </>}
+
+      {(tab === 'quiz' || tab === 'vip') && <>
+        <div className="page-title">
+          <span className="eyebrow">{tab === 'vip' ? 'ESPACE PRIVILÈGE' : 'DÉFIS QUOTIDIENS'}</span>
+          <h1>{tab === 'vip' ? 'Quiz VIP' : 'Quiz gratuits'}</h1>
+          <p>{tab === 'vip' ? '30 quiz supplémentaires, renouvelés chaque jour à minuit (heure de Paris).' : '15 quiz accessibles à tous, renouvelés chaque jour à minuit (heure de Paris).'}</p>
+        </div>
+        <div className="switch">
+          <button className={kind === 'free' ? 'active' : ''} onClick={() => loadQuizzes('free')}>Gratuits · 15</button>
+          <button className={kind === 'vip' ? 'active' : ''} onClick={() => loadQuizzes('vip')}>VIP · 30</button>
+        </div>
+        {locked ? <div className="locked">
+          <div className="lock-big"><Crown size={34} /></div>
+          <h2>Un univers réservé</h2>
+          <p>Rejoins notre espace VIP pour débloquer 30 quiz supplémentaires, renouvelés chaque jour à minuit (heure de Paris).</p>
+          <button className="gold-btn" disabled={busy} onClick={subscribeVip}>
+            <Crown size={17} /> {busy ? 'Préparation…' : "S'abonner au VIP · 500 ⭐ / 30 jours"}
+          </button>
+          <small>Ton accès VIP sera activé après confirmation du paiement par Telegram.</small>
+        </div> : selected ? <div className="question-card">
+          <button className="back" onClick={() => { setSelected(null); setAnswer(null); }}>← Retour aux quiz</button>
+          <div className="q-meta">{selected.title} <span>+1 point et +0,15 € par quiz répondu</span></div>
+          <h2>{selected.question}</h2>
+          {selected.options.map((option, index) => (
+            <button key={index} className={'option ' + (answer === index ? 'chosen' : '')} onClick={() => setAnswer(index)}>
+              {option}<span>{String.fromCharCode(65 + index)}</span>
+            </button>
+          ))}
+          <button className="primary" disabled={answer === null || busy} onClick={submitAnswer}>
+            {busy ? 'Validation…' : 'Valider ma réponse'}
+          </button>
+        </div> : <>
+          <div className="daily-card">
+            <div>
+              <b>{kind === 'vip' ? 'Défis VIP du jour' : 'Progression du jour'}</b>
+              <small>{quizCompleted} / {quizLimit} quiz répondus · {quizRemaining} restants</small>
+            </div>
+            <Clock3 />
+            <div className="progress wide"><i style={{ width: progress + '%' }} /></div>
+            <small>Prochain renouvellement : {nextRenewalText} (Paris).</small>
+            <strong className="quiz-countdown">{countdownText}</strong>
+          </div>
+          <div className="quiz-list">
+            {quizzes.map(quiz => (
+              <button key={quiz.id} className="quiz-row" disabled={quiz.done} onClick={() => { setSelected(quiz); setAnswer(null); }}>
+                <div className="q-badge"><Star size={18} /></div>
+                <div><b>{quiz.title}</b><small>{quiz.question}</small></div>
+                {quiz.done ? <CheckCircle2 className="done" /> : <ChevronRight />}
+              </button>
+            ))}
+          </div>
+          {!quizzes.length && <p className="empty">{demo ? 'Connecte-toi via Telegram pour charger les quiz.' : 'Tu as terminé les quiz disponibles pour aujourd’hui. De nouvelles questions seront proposées à minuit (heure de Paris).'}</p>}
+        </>}
+      </>}
+
+      {tab === 'wallet' && <>
+        <div className="page-title"><span className="eyebrow">TES RÉCOMPENSES</span><h1>Mon wallet</h1><p>Consulte ton solde comptabilisé et tes opérations.</p></div>
+        <div className="wallet-hero">
+          <span>Solde comptabilisé</span>
+          <strong>{Number(wallet?.balance_eur ?? user.balance_eur ?? 0).toFixed(2).replace('.', ',')} €</strong>
+          <div><span>{wallet?.points ?? user.points} points</span><span>Seuil : 2 000,00 €</span></div>
+        </div>
+        <div className="notice-box">
+          <Lock size={17} />
+          <div><b>Retrait à partir de 2 000 €</b><small>{withdrawalsEnabled ? 'Tu peux envoyer une demande. Le paiement est effectué manuellement après vérification.' : 'Les demandes de retrait ne sont pas encore activées. Ton solde reste comptabilisé.'}</small></div>
+        </div>
+        {withdrawalsEnabled && <div className="apply-card">
+          <b>Demander un retrait</b>
+          <input type="number" min="2000" step="0.01" value={withdrawAmount} onChange={event => setWithdrawAmount(event.target.value)} placeholder="Montant en euros" />
+          <input value={withdrawMethod} onChange={event => setWithdrawMethod(event.target.value)} placeholder="Moyen de paiement" />
+          <input value={withdrawDestination} onChange={event => setWithdrawDestination(event.target.value)} placeholder="Coordonnées de paiement" />
+          <button className="primary" disabled={busy} onClick={requestWithdrawal}>{busy ? 'Envoi…' : 'Envoyer la demande'}</button>
+        </div>}
+        <h3 className="subhead">Historique des opérations</h3>
+        {wallet?.ledger?.length ? wallet.ledger.map((entry, index) => (
+          <div className="history" key={index}>
+            <span><b>{entry.note || entry.kind}</b><small>{entry.date ? new Date(entry.date).toLocaleDateString('fr-FR') : 'Date indisponible'}</small></span>
+            <strong>{Number(entry.amount_eur) >= 0 ? '+' : ''}{Number(entry.amount_eur).toFixed(2).replace('.', ',')} €</strong>
+          </div>
+        )) : <div className="empty">Aucune opération enregistrée.</div>}
+        {wallet?.withdrawals?.length > 0 && <>
+          <h3 className="subhead">Suivi des demandes de retrait</h3>
+          {wallet.withdrawals.map((item, index) => (
+            <div className="history" key={item.id || index}>
+              <span><b>Demande · {item.status || 'En attente'}</b><small>{item.created_at ? new Date(item.created_at).toLocaleDateString('fr-FR') : 'Date indisponible'}</small></span>
+              <strong>{Number(item.amount_eur || 0).toFixed(2).replace('.', ',')} €</strong>
+            </div>
+          ))}
+        </>}
+      </>}
+
+      {tab === 'referral' && <>
+        <div className="page-title"><span className="eyebrow">GRANDIS TON ÉQUIPE</span><h1>Parrainage</h1><p>Invite tes amis avec ton code personnel.</p></div>
+        <div className="ref-hero">
+          <Gift size={34} /><h2>Les récompenses de parrainage</h2>
+          <p>Le programme prévoit un bonus de 50 € pour le filleul et le parrain, ainsi qu'une commission de 10 % sur les gains éligibles, selon les conditions du programme.</p>
+        </div>
+        <div className="code-card">
+          <small>TON CODE PERSONNEL</small><strong>{user.referral_code}</strong>
+          <button onClick={copyReferralCode}><Copy size={16} /> Copier le code</button>
+        </div>
+        <div className="apply-card">
+          <b>Tu as un code de parrain ?</b>
+          <input value={refCode} onChange={event => setRefCode(event.target.value.toUpperCase())} placeholder="Ex. CR12AB34" />
+          <button className="primary" disabled={busy} onClick={applyReferral}>{busy ? 'Validation…' : 'Valider le code'}</button>
+        </div>
+        <button className="share" onClick={shareReferral}>Inviter sur Telegram <ArrowUpRight size={17} /></button>
+        <p className="fineprint">Les bonus et commissions applicables sont enregistrés dans le portefeuille lorsqu'ils sont accordés par le serveur.</p>
+      </>}
+
+      {tab === 'profile' && <>
+        <div className="page-title"><span className="eyebrow">TON COMPTE</span><h1>Mon profil</h1><p>Ton identité Telegram et tes paramètres.</p></div>
+        <div className="profile-card">
+          <div className="avatar big">{(user.first_name || 'C').slice(0, 1).toUpperCase()}</div>
+          <h2>{displayName}</h2><small>Identifiant Telegram</small><strong>{user.telegram_id}</strong>
+        </div>
+        <div className="settings-row"><span>Statut VIP</span><b className={user.vip ? 'active-text' : ''}>{user.vip ? 'Actif' : 'Non activé'}</b></div>
+        <div className="settings-row"><span>Fin de l'accès VIP</span><b>{user.vip_until ? new Date(user.vip_until).toLocaleDateString('fr-FR') : '—'}</b></div>
+        <div className="settings-row"><span>Code de parrainage</span><b>{user.referral_code}</b></div>
+        <div className="settings-row"><span>Points cumulés</span><b>{user.points}</b></div>
+        <div className="settings-row"><span>Valeur par quiz répondu</span><b>{pointValue.toFixed(2).replace('.', ',')} €</b></div>
+        <div className="settings-row"><span>Version</span><b>Cache Radar 0.4</b></div>
+        <div className="notice-box"><ShieldCheck size={18} /><small>Ton identifiant Telegram est récupéré automatiquement par Telegram lors de l'ouverture de l'application. Ne partage jamais tes données de connexion.</small></div>
+      </>}
+
+      <nav className="bottom-nav">
+        {[
+          ['home', House, 'Accueil'], ['quiz', Gamepad2, 'Quiz'],
+          ['vip', Crown, 'VIP'], ['referral', Users, 'Amis'],
+          ['wallet', Wallet, 'Wallet'], ['profile', UserRound, 'Profil']
+        ].map(([id, Icon, label]) => (
+          <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}>
+            <Icon size={19} /><small>{label}</small>
+          </button>
+        ))}
+      </nav>
+      <footer> CACHE <em>RADAR</em> <span>•</span> Joue avec responsabilité</footer>
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')).render(<App />);
