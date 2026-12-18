@@ -1,6 +1,6 @@
 import os, json, hmac, hashlib, time, urllib.parse, secrets
 from datetime import datetime, timezone, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Depends, Request
@@ -16,22 +16,27 @@ ADMIN_SECRET = os.getenv("ADMIN_SECRET", "change-me")
 VIP_JOIN_URL = os.getenv("VIP_JOIN_URL", "https://t.me/")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://cashradar-frontend.onrender.com").rstrip("/")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "CashRadarEuropeBot").lstrip("@")
-POINT_VALUE = Decimal(os.getenv("POINT_VALUE_EUR", "2"))
+POINT_VALUE = Decimal(os.getenv("POINT_VALUE_EUR", "0.15"))
 MIN_WITHDRAWAL = Decimal(os.getenv("WITHDRAWAL_MIN_EUR", "2000"))
 REF_BONUS = Decimal(os.getenv("REFERRAL_BONUS_EUR", "50"))
 REF_RATE = Decimal(os.getenv("REFERRAL_COMMISSION_RATE", "0.10"))
-REAL_REWARDS = os.getenv("ENABLE_REAL_REWARDS", "false").lower() == "true"
-VIP_PRICE_STARS = int(os.getenv("VIP_PRICE_STARS", "0"))
+# Les gains sont comptabilisés indépendamment de l'activation des demandes de retrait.
+WITHDRAWALS_ENABLED = os.getenv("ENABLE_REAL_REWARDS", "false").lower() == "true"
+VIP_PRICE_STARS = int(os.getenv("VIP_PRICE_STARS", "500"))
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./cache_radar.db")
+CENT = Decimal("0.01")
 
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
 
-def utc_now(): return datetime.now(timezone.utc)
+def utc_now():
+    return datetime.now(timezone.utc)
+
 def as_utc(value):
-    if value is None: return None
+    if value is None:
+        return None
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 class User(Base):
@@ -103,323 +108,480 @@ class Withdrawal(Base):
     created_at = Column(DateTime, default=utc_now)
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="Cache Radar API", version="0.3.0")
+app = FastAPI(title="Cache Radar API", version="0.4.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 def db():
-    s = SessionLocal()
-    try: yield s
-    finally: s.close()
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
 
 def verify_init_data(init_data: str):
-    if not BOT_TOKEN: raise HTTPException(503, "BOT_TOKEN non configuré : authentification Telegram indisponible.")
+    if not BOT_TOKEN:
+        raise HTTPException(503, "BOT_TOKEN non configuré : authentification Telegram indisponible.")
     parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
     received = parsed.pop("hash", None)
-    if not received: raise HTTPException(401, "Données Telegram manquantes.")
-    check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    if not received:
+        raise HTTPException(401, "Données Telegram manquantes.")
+    check = "\n".join(f"{key}={value}" for key, value in sorted(parsed.items()))
     secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
     calculated = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(calculated, received): raise HTTPException(401, "Signature Telegram invalide.")
-    try: auth_date = int(parsed.get("auth_date", "0"))
-    except (TypeError, ValueError): raise HTTPException(401, "Date de session Telegram invalide.")
-    if abs(time.time() - auth_date) > 86400: raise HTTPException(401, "Session Telegram expirée.")
-    try: return json.loads(parsed["user"])
-    except Exception: raise HTTPException(401, "Profil Telegram illisible.")
+    if not hmac.compare_digest(calculated, received):
+        raise HTTPException(401, "Signature Telegram invalide.")
+    try:
+        auth_date = int(parsed.get("auth_date", "0"))
+    except (TypeError, ValueError):
+        raise HTTPException(401, "Date de session Telegram invalide.")
+    if abs(time.time() - auth_date) > 86400:
+        raise HTTPException(401, "Session Telegram expirée.")
+    try:
+        return json.loads(parsed["user"])
+    except Exception:
+        raise HTTPException(401, "Profil Telegram illisible.")
 
 def new_user(tg):
     return User(telegram_id=str(tg["id"]), username=tg.get("username", ""),
-                first_name=tg.get("first_name", ""), referral_code="CR"+secrets.token_hex(4).upper())
+                first_name=tg.get("first_name", ""), referral_code="CR" + secrets.token_hex(4).upper())
 
-def current_user(x_telegram_init_data: str = Header(default=""), s: Session = Depends(db)):
-    if not x_telegram_init_data: raise HTTPException(401, "Ouvre Cache Radar depuis Telegram.")
+def current_user(x_telegram_init_data: str = Header(default=""), session: Session = Depends(db)):
+    if not x_telegram_init_data:
+        raise HTTPException(401, "Ouvre Cache Radar depuis Telegram.")
     tg = verify_init_data(x_telegram_init_data)
-    u = s.query(User).filter_by(telegram_id=str(tg["id"])).first()
-    if not u:
-        u = new_user(tg); s.add(u); s.commit(); s.refresh(u)
+    user = session.query(User).filter_by(telegram_id=str(tg["id"])).first()
+    if not user:
+        user = new_user(tg)
+        session.add(user)
+        session.commit()
+        session.refresh(user)
     else:
-        u.username=tg.get("username",""); u.first_name=tg.get("first_name","")
-        if not u.referral_code: u.referral_code="CR"+secrets.token_hex(4).upper()
-        s.commit()
-    return u
+        user.username = tg.get("username", "")
+        user.first_name = tg.get("first_name", "")
+        if not user.referral_code:
+            user.referral_code = "CR" + secrets.token_hex(4).upper()
+        session.commit()
+    return user
 
-def seed(s):
-    if s.query(Quiz).count(): return
-    samples=[
-      ("Culture générale","Quelle est la capitale de l'Italie ?",["Rome","Milan","Naples","Florence"],0),
-      ("Sciences","Quelle planète est surnommée la planète rouge ?",["Vénus","Mars","Jupiter","Mercure"],1),
-      ("Histoire","En quelle année le mur de Berlin est-il tombé ?",["1987","1989","1991","1993"],1),
-      ("Géographie","Quel est le plus grand océan ?",["Atlantique","Indien","Pacifique","Arctique"],2),
-      ("Technologie","Que signifie HTML ?",["HyperText Markup Language","High Transfer Machine Link","Home Tool Markup Language","Hyperlink Text Mode"],0)]
-    for i in range(45):
-        t,q,o,c=samples[i%len(samples)]
-        s.add(Quiz(title=t,question=q,options_json=json.dumps(o,ensure_ascii=False),correct_index=c,kind="vip" if i>=15 else "free"))
-    s.commit()
-with SessionLocal() as s: seed(s)
+def seed(session):
+    # Ne remplit la base qu'à la première installation. Les nouvelles questions
+    # doivent ensuite être ajoutées depuis l'administration, sans recycler les anciennes.
+    if session.query(Quiz).count():
+        return
+    samples = [
+        ("Culture générale", "Quelle est la capitale de l'Italie ?", ["Rome", "Milan", "Naples", "Florence"], 0),
+        ("Sciences", "Quelle planète est surnommée la planète rouge ?", ["Vénus", "Mars", "Jupiter", "Mercure"], 1),
+        ("Histoire", "En quelle année le mur de Berlin est-il tombé ?", ["1987", "1989", "1991", "1993"], 1),
+        ("Géographie", "Quel est le plus grand océan ?", ["Atlantique", "Indien", "Pacifique", "Arctique"], 2),
+        ("Technologie", "Que signifie HTML ?", ["HyperText Markup Language", "High Transfer Machine Link", "Home Tool Markup Language", "Hyperlink Text Mode"], 0)
+    ]
+    for index in range(45):
+        title, question, options, correct = samples[index % len(samples)]
+        session.add(Quiz(title=title, question=question, options_json=json.dumps(options, ensure_ascii=False),
+                         correct_index=correct, kind="vip" if index >= 15 else "free"))
+    session.commit()
 
-class AnswerIn(BaseModel): option_index: int = Field(ge=0, le=10)
-class ReferralIn(BaseModel): code: str
+with SessionLocal() as session:
+    seed(session)
+
+class AnswerIn(BaseModel):
+    option_index: int = Field(ge=0, le=10)
+
+class ReferralIn(BaseModel):
+    code: str
+
 class AdminQuizIn(BaseModel):
-    title: str = Field(min_length=2,max_length=100)
-    question: str = Field(min_length=5,max_length=1000)
-    options: list[str] = Field(min_length=2,max_length=6)
-    correct_index: int = Field(ge=0,le=5)
+    title: str = Field(min_length=2, max_length=100)
+    question: str = Field(min_length=5, max_length=1000)
+    options: list[str] = Field(min_length=2, max_length=6)
+    correct_index: int = Field(ge=0, le=5)
     kind: str = Field(pattern="^(free|vip)$")
+
 class WithdrawalIn(BaseModel):
     amount_eur: Decimal = Field(gt=0)
-    method: str = Field(min_length=2,max_length=40)
-    destination: str = Field(min_length=4,max_length=180)
+    method: str = Field(min_length=2, max_length=40)
+    destination: str = Field(min_length=4, max_length=180)
 
-def vip_is_active(u): return bool(u.vip and u.vip_until and as_utc(u.vip_until)>utc_now())
-def attempts_in_last_24h(s,uid,kind):
-    return s.query(Attempt).join(Quiz,Attempt.quiz_id==Quiz.id).filter(
-        Attempt.user_id==uid,Quiz.kind==kind,Attempt.created_at>=utc_now()-timedelta(hours=24)).count()
+def vip_is_active(user):
+    return bool(user.vip and user.vip_until and as_utc(user.vip_until) > utc_now())
 
-def profile(u):
-    return {"telegram_id":u.telegram_id,"username":u.username,"first_name":u.first_name,
-      "vip":vip_is_active(u),"vip_until":as_utc(u.vip_until).isoformat() if u.vip_until else None,
-      "points":u.points,"balance_eur":str(u.euro_balance),"referral_code":u.referral_code}
+def attempts_in_last_24h(session, user_id, kind):
+    return session.query(Attempt).join(Quiz, Attempt.quiz_id == Quiz.id).filter(
+        Attempt.user_id == user_id, Quiz.kind == kind,
+        Attempt.created_at >= utc_now() - timedelta(hours=24)
+    ).count()
+
+def profile(user):
+    return {
+        "telegram_id": user.telegram_id, "username": user.username, "first_name": user.first_name,
+        "vip": vip_is_active(user),
+        "vip_until": as_utc(user.vip_until).isoformat() if user.vip_until else None,
+        "points": user.points, "balance_eur": str(user.euro_balance),
+        "referral_code": user.referral_code
+    }
+
+def credit_referral_bonus(session, new_user_record, sponsor):
+    for beneficiary, note in ((new_user_record, "Bonus de bienvenue parrainage"),
+                              (sponsor, "Bonus de parrainage")):
+        beneficiary.euro_balance = (Decimal(beneficiary.euro_balance or 0) + REF_BONUS).quantize(CENT)
+        session.add(Ledger(user_id=beneficiary.id, amount_eur=REF_BONUS,
+                           kind="referral_bonus", note=note))
 
 @app.get("/health")
-def health(): return {"ok":True,"service":"Cache Radar API"}
+def health():
+    return {"ok": True, "service": "Cache Radar API"}
+
 @app.post("/auth/telegram")
-def auth_telegram(x_telegram_init_data:str=Header(default=""),s:Session=Depends(db)): return profile(current_user(x_telegram_init_data,s))
+def auth_telegram(x_telegram_init_data: str = Header(default=""), session: Session = Depends(db)):
+    return profile(current_user(x_telegram_init_data, session))
+
 @app.get("/me")
-def me(u:User=Depends(current_user)): return profile(u)
+def me(user: User = Depends(current_user)):
+    return profile(user)
 
 @app.get("/quizzes")
-def quizzes(kind:str="free",s:Session=Depends(db),u:User=Depends(current_user)):
-    if kind not in ("free","vip"): raise HTTPException(400,"Catégorie invalide.")
-    if kind=="vip" and not vip_is_active(u): return {"locked":True,"join_url":VIP_JOIN_URL,"quizzes":[]}
-    limit=15 if kind=="free" else 30; cutoff=utc_now()-timedelta(hours=24)
-    rows=s.query(Quiz).filter_by(kind=kind,active=True).order_by(Quiz.id.asc()).limit(limit).all()
-    recent=s.query(Attempt).filter(Attempt.user_id==u.id,Attempt.created_at>=cutoff).all()
-    ids={a.quiz_id for a in recent}; used=attempts_in_last_24h(s,u.id,kind)
-    return {"locked":False,"limit":limit,"completed":used,"remaining":max(0,limit-used),
-      "quizzes":[{"id":q.id,"title":q.title,"question":q.question,"options":json.loads(q.options_json),"done":q.id in ids} for q in rows]}
+def quizzes(kind: str = "free", session: Session = Depends(db), user: User = Depends(current_user)):
+    if kind not in ("free", "vip"):
+        raise HTTPException(400, "Catégorie invalide.")
+    if kind == "vip" and not vip_is_active(user):
+        return {"locked": True, "join_url": VIP_JOIN_URL, "quizzes": []}
+    limit = 15 if kind == "free" else 30
+    cutoff = utc_now() - timedelta(hours=24)
+    used = attempts_in_last_24h(session, user.id, kind)
+    remaining = max(0, limit - used)
+    answered_ids = {row[0] for row in session.query(Attempt.quiz_id).filter(
+        Attempt.user_id == user.id, Attempt.created_at >= cutoff
+    ).all()}
+    query = session.query(Quiz).filter_by(kind=kind, active=True)
+    if answered_ids:
+        query = query.filter(~Quiz.id.in_(answered_ids))
+    rows = query.order_by(Quiz.id.desc()).limit(remaining).all()
+    return {
+        "locked": False, "limit": limit, "completed": used, "remaining": remaining,
+        "renewal_hours": 24,
+        "quizzes": [{"id": q.id, "title": q.title, "question": q.question,
+                     "options": json.loads(q.options_json), "done": False} for q in rows]
+    }
 
 @app.post("/quizzes/{quiz_id}/answer")
-def answer(quiz_id:int,payload:AnswerIn,s:Session=Depends(db),u:User=Depends(current_user)):
-    q=s.query(Quiz).filter_by(id=quiz_id,active=True).first()
-    if not q: raise HTTPException(404,"Quiz introuvable.")
-    if q.kind=="vip" and not vip_is_active(u): raise HTTPException(403,"Accès VIP requis.")
-    cutoff=utc_now()-timedelta(hours=24)
-    if s.query(Attempt).filter(Attempt.user_id==u.id,Attempt.quiz_id==q.id,Attempt.created_at>=cutoff).first():
-        raise HTTPException(409,"Quiz déjà répondu au cours des dernières 24 heures.")
-    limit=15 if q.kind=="free" else 30
-    if attempts_in_last_24h(s,u.id,q.kind)>=limit: raise HTTPException(429,f"Limite de {limit} quiz atteinte sur les dernières 24 heures.")
-    ok=payload.option_index==q.correct_index; now=utc_now()
-    s.add(Attempt(user_id=u.id,quiz_id=q.id,correct=ok,created_at=now,day_key=now.isoformat())); u.points+=1
-    if REAL_REWARDS:
-        u.euro_balance=Decimal(u.euro_balance or 0)+POINT_VALUE
-        s.add(Ledger(user_id=u.id,amount_eur=POINT_VALUE,kind="quiz_reward",note=f"Quiz #{q.id}"))
-        if u.referred_by:
-            sponsor=s.query(User).filter_by(id=u.referred_by).first()
-            if sponsor:
-                commission=(POINT_VALUE*REF_RATE).quantize(Decimal("0.01"))
-                sponsor.euro_balance=Decimal(sponsor.euro_balance or 0)+commission
-                s.add(Ledger(user_id=sponsor.id,amount_eur=commission,kind="referral_commission",note=f"Commission 10% — filleul {u.telegram_id}"))
-    s.commit()
-    return {"correct":ok,"correct_index":q.correct_index,"points":u.points,"balance_eur":str(u.euro_balance),
-      "reward_eur":str(POINT_VALUE) if REAL_REWARDS else "0.00","rewards_enabled":REAL_REWARDS}
+def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db),
+           user: User = Depends(current_user)):
+    quiz = session.query(Quiz).filter_by(id=quiz_id, active=True).first()
+    if not quiz:
+        raise HTTPException(404, "Quiz introuvable.")
+    if quiz.kind == "vip" and not vip_is_active(user):
+        raise HTTPException(403, "Accès VIP requis.")
+    cutoff = utc_now() - timedelta(hours=24)
+    if session.query(Attempt).filter(Attempt.user_id == user.id, Attempt.quiz_id == quiz.id,
+                                     Attempt.created_at >= cutoff).first():
+        raise HTTPException(409, "Quiz déjà répondu au cours des dernières 24 heures.")
+    limit = 15 if quiz.kind == "free" else 30
+    if attempts_in_last_24h(session, user.id, quiz.kind) >= limit:
+        raise HTTPException(429, f"Limite de {limit} quiz atteinte sur les dernières 24 heures.")
+    options = json.loads(quiz.options_json)
+    if payload.option_index >= len(options):
+        raise HTTPException(400, "Réponse invalide.")
+    correct = payload.option_index == quiz.correct_index
+    now = utc_now()
+    reward = POINT_VALUE.quantize(CENT, rounding=ROUND_HALF_UP)
+    session.add(Attempt(user_id=user.id, quiz_id=quiz.id, correct=correct,
+                        created_at=now, day_key=now.isoformat()))
+    user.points = int(user.points or 0) + 1
+    user.euro_balance = (Decimal(user.euro_balance or 0) + reward).quantize(CENT)
+    session.add(Ledger(user_id=user.id, amount_eur=reward, kind="quiz_reward",
+                       note=f"Récompense du quiz #{quiz.id}"))
+    if user.referred_by:
+        sponsor = session.query(User).filter_by(id=user.referred_by).first()
+        if sponsor:
+            commission = (reward * REF_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
+            if commission:
+                sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0) + commission).quantize(CENT)
+                session.add(Ledger(user_id=sponsor.id, amount_eur=commission,
+                                   kind="referral_commission",
+                                   note=f"Commission 10 % — filleul {user.telegram_id}"))
+    session.commit()
+    session.refresh(user)
+    return {"correct": correct, "correct_index": quiz.correct_index, "points": user.points,
+            "balance_eur": str(user.euro_balance), "reward_eur": str(reward),
+            "rewards_enabled": True}
 
 @app.post("/referrals/apply")
-def apply_referral(payload:ReferralIn,s:Session=Depends(db),u:User=Depends(current_user)):
-    if u.referred_by: raise HTTPException(409,"Un code de parrainage a déjà été utilisé.")
-    ref=s.query(User).filter_by(referral_code=payload.code.strip().upper()).first()
-    if not ref or ref.id==u.id: raise HTTPException(400,"Code invalide.")
-    u.referred_by=ref.id
-    if REAL_REWARDS:
-        for who,note in ((u,"Bonus de bienvenue parrainage"),(ref,"Bonus de parrainage")):
-            who.euro_balance=Decimal(who.euro_balance or 0)+REF_BONUS
-            s.add(Ledger(user_id=who.id,amount_eur=REF_BONUS,kind="referral_bonus",note=note))
-    s.commit()
-    return {"ok":True,"message":"Parrainage enregistré. Les éventuels bonus sont soumis aux règles de l'offre."}
+def apply_referral(payload: ReferralIn, session: Session = Depends(db), user: User = Depends(current_user)):
+    if user.referred_by:
+        raise HTTPException(409, "Un code de parrainage a déjà été utilisé.")
+    sponsor = session.query(User).filter_by(referral_code=payload.code.strip().upper()).first()
+    if not sponsor or sponsor.id == user.id:
+        raise HTTPException(400, "Code invalide.")
+    user.referred_by = sponsor.id
+    credit_referral_bonus(session, user, sponsor)
+    session.commit()
+    return {"ok": True, "message": "Parrainage enregistré."}
 
 @app.post("/vip/create-invoice")
-async def create_vip_invoice(u:User=Depends(current_user)):
-    if vip_is_active(u): raise HTTPException(409,"Ton accès VIP est déjà actif.")
-    if not BOT_TOKEN: raise HTTPException(503,"BOT_TOKEN non configuré.")
-    if VIP_PRICE_STARS<=0: raise HTTPException(503,"Configure VIP_PRICE_STARS après avoir fixé le prix exact en Telegram Stars.")
-    payload=f"cache-radar-vip-monthly:{u.telegram_id}:{secrets.token_urlsafe(12)}"
-    body={"title":"Cache Radar VIP","description":"Accès VIP Cache Radar pendant 30 jours, renouvellement automatique mensuel.",
-      "payload":payload,"currency":"XTR","prices":[{"label":"Abonnement VIP mensuel","amount":VIP_PRICE_STARS}],"subscription_period":2592000}
+async def create_vip_invoice(user: User = Depends(current_user)):
+    if vip_is_active(user):
+        raise HTTPException(409, "Ton accès VIP est déjà actif.")
+    if not BOT_TOKEN:
+        raise HTTPException(503, "BOT_TOKEN non configuré.")
+    if VIP_PRICE_STARS != 500:
+        raise HTTPException(503, "Configure VIP_PRICE_STARS à 500.")
+    payload = f"cache-radar-vip-monthly:{user.telegram_id}:{secrets.token_urlsafe(12)}"
+    body = {"title": "Cache Radar VIP", "description": "Accès VIP Cache Radar pendant 30 jours.",
+            "payload": payload, "currency": "XTR",
+            "prices": [{"label": "Accès VIP 30 jours", "amount": 500}],
+            "subscription_period": 2592000}
     async with httpx.AsyncClient(timeout=15) as client:
-        response=await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/createInvoiceLink",json=body)
-    data=response.json()
-    if not response.is_success or not data.get("ok"): raise HTTPException(502,"Telegram n'a pas pu créer la facture VIP.")
-    return {"invoice_url":data["result"],"currency":"XTR","price_stars":VIP_PRICE_STARS,"period_days":30}
+        response = await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/createInvoiceLink", json=body)
+    data = response.json()
+    if not response.is_success or not data.get("ok"):
+        raise HTTPException(502, "Telegram n'a pas pu créer la facture VIP.")
+    return {"invoice_url": data["result"], "currency": "XTR", "price_stars": 500, "period_days": 30}
 
-async def telegram_call(method,payload):
-    if not BOT_TOKEN: raise RuntimeError("BOT_TOKEN non configuré.")
+async def telegram_call(method, payload):
+    if not BOT_TOKEN:
+        raise RuntimeError("BOT_TOKEN non configuré.")
     async with httpx.AsyncClient(timeout=10) as client:
-        response=await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",json=payload)
-    data=response.json()
-    if not response.is_success or not data.get("ok"): raise RuntimeError(f"Telegram {method}: {data.get('description','erreur inconnue')}")
+        response = await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/{method}", json=payload)
+    data = response.json()
+    if not response.is_success or not data.get("ok"):
+        raise RuntimeError(f"Telegram {method}: {data.get('description', 'erreur inconnue')}")
     return data.get("result")
 
-async def send_bot_message(chat_id,text,app_button=True):
-    data={"chat_id":chat_id,"text":text,"disable_web_page_preview":True}
-    if app_button: data["reply_markup"]={"inline_keyboard":[[{"text":"🚀 Ouvrir Cache Radar","web_app":{"url":WEBAPP_URL}}]]}
-    try: await telegram_call("sendMessage",data)
-    except Exception as exc: print(f"Échec envoi message Telegram: {exc}")
+async def send_bot_message(chat_id, message_text, app_button=True):
+    data = {"chat_id": chat_id, "text": message_text, "disable_web_page_preview": True}
+    if app_button:
+        data["reply_markup"] = {"inline_keyboard": [[{"text": "🚀 Ouvrir Cache Radar",
+                                                       "web_app": {"url": WEBAPP_URL}}]]}
+    try:
+        await telegram_call("sendMessage", data)
+    except Exception as exc:
+        print(f"Échec envoi message Telegram: {exc}")
 
-def get_or_create_bot_user(tg,s):
-    if not tg.get("id"): return None
-    u=s.query(User).filter_by(telegram_id=str(tg["id"])).first()
-    if not u:
-        u=new_user(tg); s.add(u); s.commit(); s.refresh(u)
+def get_or_create_bot_user(tg, session):
+    if not tg.get("id"):
+        return None
+    user = session.query(User).filter_by(telegram_id=str(tg["id"])).first()
+    if not user:
+        user = new_user(tg)
+        session.add(user)
+        session.commit()
+        session.refresh(user)
     else:
-        u.username=tg.get("username",""); u.first_name=tg.get("first_name","")
-        if not u.referral_code: u.referral_code="CR"+secrets.token_hex(4).upper()
-        s.commit()
-    return u
+        user.username = tg.get("username", "")
+        user.first_name = tg.get("first_name", "")
+        if not user.referral_code:
+            user.referral_code = "CR" + secrets.token_hex(4).upper()
+        session.commit()
+    return user
 
-async def handle_bot_message(message,s):
-    tg=message.get("from") or {}; chat_id=(message.get("chat") or {}).get("id")
-    if not chat_id or tg.get("is_bot"): return
-    u=get_or_create_bot_user(tg,s); raw=(message.get("text") or "").strip()
-    if not raw: return
-    parts=raw.split(maxsplit=1); cmd=parts[0].split("@")[0].lower(); arg=parts[1].strip() if len(parts)>1 else ""
-    if cmd=="/start":
-        if arg and u and not u.referred_by:
-            ref=s.query(User).filter_by(referral_code=arg.upper()).first()
-            if ref and ref.id!=u.id:
-                u.referred_by=ref.id
-                if REAL_REWARDS:
-                    for who,note in ((u,"Bonus de bienvenue parrainage"),(ref,"Bonus de parrainage")):
-                        who.euro_balance=Decimal(who.euro_balance or 0)+REF_BONUS
-                        s.add(Ledger(user_id=who.id,amount_eur=REF_BONUS,kind="referral_bonus",note=note))
-                s.commit()
-        await send_bot_message(chat_id,f"Bonjour {tg.get('first_name') or ''} ! Bienvenue sur Cache Radar.\\n\\nRéponds aux quiz quotidiens, cumule des points et découvre l'espace VIP.")
-    elif cmd in ("/app","/quiz"):
-        await send_bot_message(chat_id,"Ouvre Cache Radar pour accéder à tes quiz quotidiens, consulter tes points et suivre ton compte.")
-    elif cmd=="/vip":
-        price=f"{VIP_PRICE_STARS} Stars" if VIP_PRICE_STARS>0 else "prix à configurer"
-        await send_bot_message(chat_id,f"⭐ Cache Radar VIP\\nAccès VIP pendant 30 jours. Tarif configuré : {price}.\\nL'achat se fait dans l'application avec Telegram Stars.")
-    elif cmd=="/wallet":
-        if u:
-            status="Les récompenses en euros sont activées." if REAL_REWARDS else "Les récompenses en euros et les retraits réels sont désactivés pour le moment."
-            await send_bot_message(chat_id,f"👛 Ton portefeuille Cache Radar\\nPoints : {u.points}\\nSolde : {Decimal(u.euro_balance or 0):.2f} €\\n{status}")
-    elif cmd=="/referral":
-        if u:
-            link=f"https://t.me/{BOT_USERNAME}?start={u.referral_code}"
-            await send_bot_message(chat_id,f"🤝 Ton code : {u.referral_code}\\nTon lien : {link}",app_button=False)
-    elif cmd=="/help":
-        await send_bot_message(chat_id,"Commandes Cache Radar :\\n/start — démarrer\\n/app — ouvrir l'application\\n/quiz — accéder aux quiz\\n/vip — découvrir VIP\\n/wallet — portefeuille\\n/referral — lien de parrainage\\n/help — aide")
+async def handle_bot_message(message, session):
+    tg = message.get("from") or {}
+    chat_id = (message.get("chat") or {}).get("id")
+    if not chat_id or tg.get("is_bot"):
+        return
+    user = get_or_create_bot_user(tg, session)
+    raw = (message.get("text") or "").strip()
+    if not raw:
+        return
+    parts = raw.split(maxsplit=1)
+    command = parts[0].split("@")[0].lower()
+    argument = parts[1].strip() if len(parts) > 1 else ""
+    if command == "/start":
+        if argument and user and not user.referred_by:
+            sponsor = session.query(User).filter_by(referral_code=argument.upper()).first()
+            if sponsor and sponsor.id != user.id:
+                user.referred_by = sponsor.id
+                credit_referral_bonus(session, user, sponsor)
+                session.commit()
+        await send_bot_message(chat_id, f"Bonjour {tg.get('first_name') or ''} ! Bienvenue sur Cache Radar.\n\nRéponds aux quiz, cumule des points et découvre l'espace VIP.")
+    elif command in ("/app", "/quiz"):
+        await send_bot_message(chat_id, "Ouvre Cache Radar pour accéder aux quiz, consulter tes points et suivre ton compte.")
+    elif command == "/vip":
+        await send_bot_message(chat_id, "⭐ Cache Radar VIP\nAccès VIP pendant 30 jours. Tarif : 500 Stars.\nL'achat se fait dans l'application avec Telegram Stars.")
+    elif command == "/wallet":
+        if user:
+            await send_bot_message(chat_id, f"👛 Ton portefeuille Cache Radar\nPoints : {user.points}\nSolde comptabilisé : {Decimal(user.euro_balance or 0):.2f} €\nRetraits manuels : {'activés' if WITHDRAWALS_ENABLED else 'en attente de configuration'}")
+    elif command == "/referral":
+        if user:
+            link = f"https://t.me/{BOT_USERNAME}?start={user.referral_code}"
+            await send_bot_message(chat_id, f"🤝 Ton code : {user.referral_code}\nTon lien : {link}", app_button=False)
+    elif command == "/help":
+        await send_bot_message(chat_id, "Commandes Cache Radar :\n/start — démarrer\n/app — ouvrir l'application\n/quiz — accéder aux quiz\n/vip — découvrir VIP\n/wallet — portefeuille\n/referral — lien de parrainage\n/help — aide")
     else:
-        await send_bot_message(chat_id,"Commande inconnue. Envoie /help pour voir les commandes disponibles.")
+        await send_bot_message(chat_id, "Commande inconnue. Envoie /help pour voir les commandes disponibles.")
 
 @app.post("/telegram/webhook")
-async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str=Header(default=""),s:Session=Depends(db)):
-    if not TELEGRAM_WEBHOOK_SECRET or not secrets.compare_digest(x_telegram_bot_api_secret_token,TELEGRAM_WEBHOOK_SECRET):
-        raise HTTPException(403,"Webhook Telegram non autorisé.")
-    update=await request.json(); checkout=update.get("pre_checkout_query")
+async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: str = Header(default=""),
+                           session: Session = Depends(db)):
+    if not TELEGRAM_WEBHOOK_SECRET or not secrets.compare_digest(x_telegram_bot_api_secret_token, TELEGRAM_WEBHOOK_SECRET):
+        raise HTTPException(403, "Webhook Telegram non autorisé.")
+    update = await request.json()
+    checkout = update.get("pre_checkout_query")
     if checkout:
-        payload=checkout.get("invoice_payload",""); valid_user=False
-        if payload.startswith("cache-radar-vip-monthly:"):
-            p=payload.split(":"); valid_user=len(p)>=3 and p[1]==str(checkout.get("from",{}).get("id"))
-        valid=valid_user and checkout.get("currency")=="XTR" and checkout.get("total_amount")==VIP_PRICE_STARS and VIP_PRICE_STARS>0
-        await telegram_call("answerPreCheckoutQuery",{"pre_checkout_query_id":checkout["id"],"ok":bool(valid),
-          **({"error_message":"Facture VIP invalide. Recommence depuis Cache Radar."} if not valid else {})})
-        return {"ok":True,"checkout_answered":bool(valid)}
-    message=update.get("message") or update.get("edited_message") or {}
-    payment=message.get("successful_payment")
+        payload = checkout.get("invoice_payload", "")
+        parts = payload.split(":")
+        valid_user = (len(parts) >= 3 and parts[0] == "cache-radar-vip-monthly"
+                      and parts[1] == str(checkout.get("from", {}).get("id")))
+        valid = valid_user and checkout.get("currency") == "XTR" and checkout.get("total_amount") == 500
+        await telegram_call("answerPreCheckoutQuery", {
+            "pre_checkout_query_id": checkout["id"], "ok": bool(valid),
+            **({"error_message": "Facture VIP invalide. Recommence depuis Cache Radar."} if not valid else {})
+        })
+        return {"ok": True, "checkout_answered": bool(valid)}
+    message = update.get("message") or update.get("edited_message") or {}
+    payment = message.get("successful_payment")
     if payment:
-        uid=str(message.get("from",{}).get("id",""))
-        if payment.get("currency")!="XTR" or not uid: raise HTTPException(400,"Paiement Telegram invalide.")
-        if payment.get("total_amount")!=VIP_PRICE_STARS: raise HTTPException(400,"Montant du paiement VIP invalide.")
-        payload=payment.get("invoice_payload","")
-        if not payload.startswith(f"cache-radar-vip-monthly:{uid}:"): raise HTTPException(400,"Référence de facture invalide.")
-        charge=payment.get("telegram_payment_charge_id")
-        if not charge: raise HTTPException(400,"Identifiant de paiement manquant.")
-        if s.query(VipPayment).filter_by(telegram_charge_id=charge).first(): return {"ok":True,"duplicate":True}
-        u=s.query(User).filter_by(telegram_id=uid).first()
-        if not u: u=new_user(message.get("from",{})); s.add(u); s.flush()
-        ts=payment.get("subscription_expiration_date")
-        expiry=datetime.fromtimestamp(ts,timezone.utc) if ts else utc_now()+timedelta(days=30)
-        u.vip=True; u.vip_until=expiry; u.vip_charge_id=payment.get("provider_payment_charge_id","")
-        s.add(VipPayment(user_id=u.id,telegram_charge_id=charge,provider_charge_id=payment.get("provider_payment_charge_id",""),
-          currency=payment["currency"],total_amount=payment["total_amount"],is_recurring=bool(payment.get("is_recurring",False)),
-          is_first_recurring=bool(payment.get("is_first_recurring",False)),subscription_expiration=expiry,status="paid"))
-        s.commit(); return {"ok":True,"vip_activated":True,"vip_until":expiry.isoformat()}
+        uid = str(message.get("from", {}).get("id", ""))
+        if payment.get("currency") != "XTR" or not uid or payment.get("total_amount") != 500:
+            raise HTTPException(400, "Paiement Telegram invalide.")
+        payload = payment.get("invoice_payload", "")
+        if not payload.startswith(f"cache-radar-vip-monthly:{uid}:"):
+            raise HTTPException(400, "Référence de facture invalide.")
+        charge = payment.get("telegram_payment_charge_id")
+        if not charge:
+            raise HTTPException(400, "Identifiant de paiement manquant.")
+        if session.query(VipPayment).filter_by(telegram_charge_id=charge).first():
+            return {"ok": True, "duplicate": True}
+        user = session.query(User).filter_by(telegram_id=uid).first()
+        if not user:
+            user = new_user(message.get("from", {}))
+            session.add(user)
+            session.flush()
+        ts = payment.get("subscription_expiration_date")
+        expiry = datetime.fromtimestamp(ts, timezone.utc) if ts else utc_now() + timedelta(days=30)
+        user.vip = True
+        user.vip_until = expiry
+        user.vip_charge_id = payment.get("provider_payment_charge_id", "")
+        session.add(VipPayment(user_id=user.id, telegram_charge_id=charge,
+                               provider_charge_id=payment.get("provider_payment_charge_id", ""),
+                               currency=payment["currency"], total_amount=payment["total_amount"],
+                               is_recurring=bool(payment.get("is_recurring", False)),
+                               is_first_recurring=bool(payment.get("is_first_recurring", False)),
+                               subscription_expiration=expiry, status="paid"))
+        session.commit()
+        return {"ok": True, "vip_activated": True, "vip_until": expiry.isoformat()}
     if message:
-        await handle_bot_message(message,s)
-        return {"ok":True,"message_handled":True}
-    sub=update.get("subscription")
-    if sub: return {"ok":True,"subscription_state":sub.get("state")}
-    return {"ok":True,"ignored":True}
+        await handle_bot_message(message, session)
+        return {"ok": True, "message_handled": True}
+    subscription = update.get("subscription")
+    if subscription:
+        return {"ok": True, "subscription_state": subscription.get("state")}
+    return {"ok": True, "ignored": True}
 
 def require_admin(secret):
-    if not ADMIN_SECRET or ADMIN_SECRET=="change-me" or not secrets.compare_digest(secret,ADMIN_SECRET):
-        raise HTTPException(403,"Accès administrateur refusé.")
+    if not ADMIN_SECRET or ADMIN_SECRET == "change-me" or not secrets.compare_digest(secret, ADMIN_SECRET):
+        raise HTTPException(403, "Accès administrateur refusé.")
 
 @app.get("/admin/overview")
-def admin_overview(s:Session=Depends(db),x_admin_secret:str=Header(default="")):
+def admin_overview(session: Session = Depends(db), x_admin_secret: str = Header(default="")):
     require_admin(x_admin_secret)
-    return {"users":s.query(User).count(),"vip_users":s.query(User).filter_by(vip=True).count(),
-      "quiz_count":s.query(Quiz).count(),"pending_withdrawals":s.query(Withdrawal).filter_by(status="pending").count(),"rewards_enabled":REAL_REWARDS}
+    return {"users": session.query(User).count(),
+            "vip_users": session.query(User).filter_by(vip=True).count(),
+            "quiz_count": session.query(Quiz).count(),
+            "pending_withdrawals": session.query(Withdrawal).filter_by(status="pending").count(),
+            "withdrawal_requests_enabled": WITHDRAWALS_ENABLED}
 
 @app.post("/admin/quizzes")
-def admin_create_quiz(payload:AdminQuizIn,s:Session=Depends(db),x_admin_secret:str=Header(default="")):
+def admin_create_quiz(payload: AdminQuizIn, session: Session = Depends(db),
+                      x_admin_secret: str = Header(default="")):
     require_admin(x_admin_secret)
-    if payload.correct_index>=len(payload.options): raise HTTPException(400,"La bonne réponse doit correspondre à une option.")
-    q=Quiz(title=payload.title,question=payload.question,options_json=json.dumps(payload.options,ensure_ascii=False),correct_index=payload.correct_index,kind=payload.kind)
-    s.add(q); s.commit(); s.refresh(q); return {"ok":True,"quiz_id":q.id}
+    if payload.correct_index >= len(payload.options):
+        raise HTTPException(400, "La bonne réponse doit correspondre à une option.")
+    quiz = Quiz(title=payload.title, question=payload.question,
+                options_json=json.dumps(payload.options, ensure_ascii=False),
+                correct_index=payload.correct_index, kind=payload.kind)
+    session.add(quiz)
+    session.commit()
+    session.refresh(quiz)
+    return {"ok": True, "quiz_id": quiz.id}
 
 @app.get("/admin/users")
-def admin_users(s:Session=Depends(db),x_admin_secret:str=Header(default="")):
+def admin_users(session: Session = Depends(db), x_admin_secret: str = Header(default="")):
     require_admin(x_admin_secret)
-    return [{"telegram_id":u.telegram_id,"username":u.username,"first_name":u.first_name,"vip":vip_is_active(u),
-      "points":u.points,"balance_eur":str(u.euro_balance),"referral_code":u.referral_code}
-      for u in s.query(User).order_by(User.id.desc()).limit(500).all()]
+    return [{"telegram_id": user.telegram_id, "username": user.username,
+             "first_name": user.first_name, "vip": vip_is_active(user),
+             "points": user.points, "balance_eur": str(user.euro_balance),
+             "referral_code": user.referral_code}
+            for user in session.query(User).order_by(User.id.desc()).limit(500).all()]
 
 @app.get("/admin/withdrawals")
-def admin_withdrawals(s:Session=Depends(db),x_admin_secret:str=Header(default="")):
-    require_admin(x_admin_secret); out=[]
-    for w in s.query(Withdrawal).order_by(Withdrawal.created_at.desc()).limit(500).all():
-        u=s.query(User).filter_by(id=w.user_id).first()
-        out.append({"id":w.id,"telegram_id":u.telegram_id if u else "","amount_eur":str(w.amount_eur),
-          "method":w.method,"destination":w.destination,"status":w.status,
-          "created_at":as_utc(w.created_at).isoformat() if w.created_at else None})
-    return out
+def admin_withdrawals(session: Session = Depends(db), x_admin_secret: str = Header(default="")):
+    require_admin(x_admin_secret)
+    result = []
+    for withdrawal in session.query(Withdrawal).order_by(Withdrawal.created_at.desc()).limit(500).all():
+        user = session.query(User).filter_by(id=withdrawal.user_id).first()
+        result.append({"id": withdrawal.id, "telegram_id": user.telegram_id if user else "",
+                       "amount_eur": str(withdrawal.amount_eur), "method": withdrawal.method,
+                       "destination": withdrawal.destination, "status": withdrawal.status,
+                       "created_at": as_utc(withdrawal.created_at).isoformat() if withdrawal.created_at else None})
+    return result
 
 @app.post("/admin/withdrawals/{withdrawal_id}/status")
-def admin_withdrawal_status(withdrawal_id:int,status:str,s:Session=Depends(db),x_admin_secret:str=Header(default="")):
+def admin_withdrawal_status(withdrawal_id: int, status: str, session: Session = Depends(db),
+                            x_admin_secret: str = Header(default="")):
     require_admin(x_admin_secret)
-    if status not in ("approved","rejected","paid"): raise HTTPException(400,"Statut invalide.")
-    w=s.query(Withdrawal).filter_by(id=withdrawal_id).first()
-    if not w: raise HTTPException(404,"Demande introuvable.")
-    if w.status!="pending": raise HTTPException(409,"Cette demande a déjà été traitée.")
-    w.status=status
-    if status=="rejected":
-        u=s.query(User).filter_by(id=w.user_id).first()
-        if u:
-            u.euro_balance=Decimal(u.euro_balance or 0)+Decimal(w.amount_eur)
-            s.add(Ledger(user_id=u.id,amount_eur=w.amount_eur,kind="withdrawal_refund",note=f"Remboursement du retrait #{w.id}"))
-    s.commit(); return {"ok":True,"status":w.status}
+    if status not in ("approved", "rejected", "paid"):
+        raise HTTPException(400, "Statut invalide.")
+    withdrawal = session.query(Withdrawal).filter_by(id=withdrawal_id).first()
+    if not withdrawal:
+        raise HTTPException(404, "Demande introuvable.")
+    if withdrawal.status in ("paid", "rejected"):
+        raise HTTPException(409, "Cette demande est déjà clôturée.")
+    if status == "rejected":
+        user = session.query(User).filter_by(id=withdrawal.user_id).first()
+        if user:
+            refund = Decimal(withdrawal.amount_eur).quantize(CENT)
+            user.euro_balance = (Decimal(user.euro_balance or 0) + refund).quantize(CENT)
+            session.add(Ledger(user_id=user.id, amount_eur=refund, kind="withdrawal_refund",
+                               note=f"Remboursement du retrait #{withdrawal.id}"))
+    withdrawal.status = status
+    session.commit()
+    return {"ok": True, "status": withdrawal.status}
 
 @app.get("/wallet")
-def wallet(s:Session=Depends(db),u:User=Depends(current_user)):
-    ledger=s.query(Ledger).filter_by(user_id=u.id).order_by(Ledger.created_at.desc()).limit(50).all()
-    withdrawals=s.query(Withdrawal).filter_by(user_id=u.id).order_by(Withdrawal.created_at.desc()).limit(20).all()
-    return {"balance_eur":str(u.euro_balance),"points":u.points,"minimum_withdrawal_eur":str(MIN_WITHDRAWAL),"rewards_enabled":REAL_REWARDS,
-      "ledger":[{"amount_eur":str(x.amount_eur),"kind":x.kind,"note":x.note,"date":as_utc(x.created_at).isoformat()} for x in ledger],
-      "withdrawals":[{"amount_eur":str(x.amount_eur),"status":x.status,"method":x.method,"date":as_utc(x.created_at).isoformat()} for x in withdrawals]}
+def wallet(session: Session = Depends(db), user: User = Depends(current_user)):
+    ledger = session.query(Ledger).filter_by(user_id=user.id).order_by(Ledger.created_at.desc()).limit(50).all()
+    withdrawals = session.query(Withdrawal).filter_by(user_id=user.id).order_by(Withdrawal.created_at.desc()).limit(20).all()
+    return {
+        "balance_eur": str(user.euro_balance), "points": user.points,
+        "point_value_eur": str(POINT_VALUE), "minimum_withdrawal_eur": str(MIN_WITHDRAWAL),
+        "rewards_enabled": True, "withdrawals_enabled": WITHDRAWALS_ENABLED,
+        "ledger": [{"amount_eur": str(item.amount_eur), "kind": item.kind, "note": item.note,
+                    "date": as_utc(item.created_at).isoformat()} for item in ledger],
+        "withdrawals": [{"id": item.id, "amount_eur": str(item.amount_eur), "status": item.status,
+                         "method": item.method, "destination": item.destination,
+                         "date": as_utc(item.created_at).isoformat()} for item in withdrawals]
+    }
 
 @app.post("/withdrawals")
-def request_withdrawal(p:WithdrawalIn,s:Session=Depends(db),u:User=Depends(current_user)):
-    amount=p.amount_eur.quantize(Decimal("0.01"))
-    if not REAL_REWARDS: raise HTTPException(503,"Les paiements réels ne sont pas activés.")
-    if amount<MIN_WITHDRAWAL: raise HTTPException(400,f"Le retrait minimum est de {MIN_WITHDRAWAL} €.")
-    if amount>Decimal(u.euro_balance or 0): raise HTTPException(400,"Solde insuffisant.")
-    u.euro_balance=Decimal(u.euro_balance or 0)-amount
-    s.add(Withdrawal(user_id=u.id,amount_eur=amount,method=p.method,destination=p.destination)); s.commit()
-    return {"ok":True,"status":"pending","message":"Demande enregistrée pour vérification."}
+def request_withdrawal(payload: WithdrawalIn, session: Session = Depends(db),
+                       user: User = Depends(current_user)):
+    if not WITHDRAWALS_ENABLED:
+        raise HTTPException(503, "Les gains sont comptabilisés, mais les demandes de retrait ne sont pas encore activées.")
+    amount = payload.amount_eur.quantize(CENT, rounding=ROUND_HALF_UP)
+    if amount < MIN_WITHDRAWAL:
+        raise HTTPException(400, f"Le retrait minimum est de {MIN_WITHDRAWAL} €.")
+    if amount > Decimal(user.euro_balance or 0):
+        raise HTTPException(400, "Solde insuffisant.")
+    user.euro_balance = (Decimal(user.euro_balance or 0) - amount).quantize(CENT)
+    withdrawal = Withdrawal(user_id=user.id, amount_eur=amount, method=payload.method,
+                            destination=payload.destination, status="pending")
+    session.add(withdrawal)
+    session.add(Ledger(user_id=user.id, amount_eur=-amount, kind="withdrawal_request",
+                       note="Demande de retrait enregistrée — paiement manuel à effectuer"))
+    session.commit()
+    return {"ok": True, "status": "pending",
+            "message": "Demande enregistrée. Le paiement sera effectué manuellement par l'administration ; ce statut ne confirme pas un virement."}
 
 @app.post("/admin/users/{telegram_id}/vip")
-def set_vip(telegram_id:str,enabled:bool,days:int=30,s:Session=Depends(db),x_admin_secret:str=Header(default="")):
-    require_admin(x_admin_secret); u=s.query(User).filter_by(telegram_id=telegram_id).first()
-    if not u: raise HTTPException(404,"Utilisateur introuvable.")
-    u.vip=enabled; u.vip_until=(utc_now()+timedelta(days=max(1,min(days,3650)))) if enabled else None
-    s.commit()
-    return {"ok":True,"telegram_id":telegram_id,"vip":profile(u)["vip"],"vip_until":as_utc(u.vip_until).isoformat() if u.vip_until else None}
+def set_vip(telegram_id: str, enabled: bool, days: int = 30, session: Session = Depends(db),
+            x_admin_secret: str = Header(default="")):
+    require_admin(x_admin_secret)
+    user = session.query(User).filter_by(telegram_id=telegram_id).first()
+    if not user:
+        raise HTTPException(404, "Utilisateur introuvable.")
+    user.vip = enabled
+    user.vip_until = (utc_now() + timedelta(days=max(1, min(days, 3650)))) if enabled else None
+    session.commit()
+    return {"ok": True, "telegram_id": telegram_id, "vip": profile(user)["vip"],
+            "vip_until": as_utc(user.vip_until).isoformat() if user.vip_until else None}
