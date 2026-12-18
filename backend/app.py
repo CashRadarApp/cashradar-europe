@@ -1,5 +1,6 @@
 import os, json, hmac, hashlib, time, urllib.parse, secrets
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from dotenv import load_dotenv
@@ -13,6 +14,12 @@ from sqlalchemy.orm import declarative_base, sessionmaker, Session
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 ADMIN_SECRET = os.getenv("ADMIN_SECRET", "change-me")
+ADMIN_TELEGRAM_IDS = {
+    value.strip()
+    for value in os.getenv("ADMIN_TELEGRAM_IDS", "1825884250").split(",")
+    if value.strip()
+}
+PARIS_TZ = ZoneInfo("Europe/Paris")
 VIP_JOIN_URL = os.getenv("VIP_JOIN_URL", "https://t.me/")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://cashradar-frontend.onrender.com").rstrip("/")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "CashRadarEuropeBot").lstrip("@")
@@ -38,6 +45,18 @@ def as_utc(value):
     if value is None:
         return None
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+def paris_day_start_utc(now=None):
+    """Début de la journée civile actuelle à Paris, converti en UTC."""
+    local_now = (now or utc_now()).astimezone(PARIS_TZ)
+    local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return local_midnight.astimezone(timezone.utc)
+
+def next_paris_midnight_utc(now=None):
+    """Prochain minuit à Paris, converti en UTC (heure d'été/hiver comprise)."""
+    local_now = (now or utc_now()).astimezone(PARIS_TZ)
+    next_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return next_midnight.astimezone(timezone.utc)
 
 class User(Base):
     __tablename__ = "users"
@@ -108,7 +127,7 @@ class Withdrawal(Base):
     created_at = Column(DateTime, default=utc_now)
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="Cache Radar API", version="0.4.0")
+app = FastAPI(title="Cache Radar API", version="0.5.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 def db():
@@ -206,9 +225,10 @@ def vip_is_active(user):
     return bool(user.vip and user.vip_until and as_utc(user.vip_until) > utc_now())
 
 def attempts_in_last_24h(session, user_id, kind):
+    """Nombre de réponses depuis le dernier minuit à Paris, pas sur 24 heures glissantes."""
     return session.query(Attempt).join(Quiz, Attempt.quiz_id == Quiz.id).filter(
         Attempt.user_id == user_id, Quiz.kind == kind,
-        Attempt.created_at >= utc_now() - timedelta(hours=24)
+        Attempt.created_at >= paris_day_start_utc()
     ).count()
 
 def profile(user):
@@ -246,7 +266,7 @@ def quizzes(kind: str = "free", session: Session = Depends(db), user: User = Dep
     if kind == "vip" and not vip_is_active(user):
         return {"locked": True, "join_url": VIP_JOIN_URL, "quizzes": []}
     limit = 15 if kind == "free" else 30
-    cutoff = utc_now() - timedelta(hours=24)
+    cutoff = paris_day_start_utc()
     used = attempts_in_last_24h(session, user.id, kind)
     remaining = max(0, limit - used)
     answered_ids = {row[0] for row in session.query(Attempt.quiz_id).filter(
@@ -256,9 +276,11 @@ def quizzes(kind: str = "free", session: Session = Depends(db), user: User = Dep
     if answered_ids:
         query = query.filter(~Quiz.id.in_(answered_ids))
     rows = query.order_by(Quiz.id.desc()).limit(remaining).all()
+    next_reset = next_paris_midnight_utc().isoformat()
     return {
         "locked": False, "limit": limit, "completed": used, "remaining": remaining,
-        "renewal_hours": 24,
+        "renewal_hours": 24, "renewal_timezone": "Europe/Paris",
+        "next_renewal_at": next_reset, "next_reset_at": next_reset,
         "quizzes": [{"id": q.id, "title": q.title, "question": q.question,
                      "options": json.loads(q.options_json), "done": False} for q in rows]
     }
@@ -271,21 +293,22 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db),
         raise HTTPException(404, "Quiz introuvable.")
     if quiz.kind == "vip" and not vip_is_active(user):
         raise HTTPException(403, "Accès VIP requis.")
-    cutoff = utc_now() - timedelta(hours=24)
+    cutoff = paris_day_start_utc()
     if session.query(Attempt).filter(Attempt.user_id == user.id, Attempt.quiz_id == quiz.id,
                                      Attempt.created_at >= cutoff).first():
-        raise HTTPException(409, "Quiz déjà répondu au cours des dernières 24 heures.")
+        raise HTTPException(409, "Quiz déjà répondu aujourd'hui. De nouvelles questions seront disponibles à minuit (heure de Paris).")
     limit = 15 if quiz.kind == "free" else 30
     if attempts_in_last_24h(session, user.id, quiz.kind) >= limit:
-        raise HTTPException(429, f"Limite de {limit} quiz atteinte sur les dernières 24 heures.")
+        raise HTTPException(429, f"Limite quotidienne de {limit} quiz atteinte. Le compteur sera renouvelé à minuit (heure de Paris).")
     options = json.loads(quiz.options_json)
     if payload.option_index >= len(options):
         raise HTTPException(400, "Réponse invalide.")
     correct = payload.option_index == quiz.correct_index
     now = utc_now()
     reward = POINT_VALUE.quantize(CENT, rounding=ROUND_HALF_UP)
+    paris_day_key = now.astimezone(PARIS_TZ).date().isoformat()
     session.add(Attempt(user_id=user.id, quiz_id=quiz.id, correct=correct,
-                        created_at=now, day_key=now.isoformat()))
+                        created_at=now, day_key=paris_day_key))
     user.points = int(user.points or 0) + 1
     user.euro_balance = (Decimal(user.euro_balance or 0) + reward).quantize(CENT)
     session.add(Ledger(user_id=user.id, amount_eur=reward, kind="quiz_reward",
@@ -468,23 +491,41 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
         return {"ok": True, "subscription_state": subscription.get("state")}
     return {"ok": True, "ignored": True}
 
-def require_admin(secret):
-    if not ADMIN_SECRET or ADMIN_SECRET == "change-me" or not secrets.compare_digest(secret, ADMIN_SECRET):
+def require_admin(secret="", init_data=""):
+    # L'accès Telegram est prioritaire : un compte non autorisé ne peut pas
+    # contourner le refus en fournissant également un ancien mot de passe.
+    if init_data:
+        tg = verify_init_data(init_data)
+        if str(tg.get("id", "")) in ADMIN_TELEGRAM_IDS:
+            return tg
         raise HTTPException(403, "Accès administrateur refusé.")
+    # Compatibilité avec l'ancien accès par secret, uniquement s'il est configuré.
+    if (secret and ADMIN_SECRET and ADMIN_SECRET != "change-me"
+            and secrets.compare_digest(secret, ADMIN_SECRET)):
+        return None
+    raise HTTPException(403, "Accès administrateur refusé.")
+
+@app.get("/admin/auth")
+def admin_auth(x_telegram_init_data: str = Header(default="")):
+    tg = require_admin(init_data=x_telegram_init_data)
+    return {"ok": True, "is_admin": True, "telegram_id": str(tg["id"])}
 
 @app.get("/admin/overview")
-def admin_overview(session: Session = Depends(db), x_admin_secret: str = Header(default="")):
-    require_admin(x_admin_secret)
+def admin_overview(session: Session = Depends(db), x_admin_secret: str = Header(default=""),
+                   x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
     return {"users": session.query(User).count(),
             "vip_users": session.query(User).filter_by(vip=True).count(),
             "quiz_count": session.query(Quiz).count(),
             "pending_withdrawals": session.query(Withdrawal).filter_by(status="pending").count(),
-            "withdrawal_requests_enabled": WITHDRAWALS_ENABLED}
+            "withdrawal_requests_enabled": WITHDRAWALS_ENABLED,
+            "withdrawals_enabled": WITHDRAWALS_ENABLED}
 
 @app.post("/admin/quizzes")
 def admin_create_quiz(payload: AdminQuizIn, session: Session = Depends(db),
-                      x_admin_secret: str = Header(default="")):
-    require_admin(x_admin_secret)
+                      x_admin_secret: str = Header(default=""),
+                      x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
     if payload.correct_index >= len(payload.options):
         raise HTTPException(400, "La bonne réponse doit correspondre à une option.")
     quiz = Quiz(title=payload.title, question=payload.question,
@@ -496,8 +537,9 @@ def admin_create_quiz(payload: AdminQuizIn, session: Session = Depends(db),
     return {"ok": True, "quiz_id": quiz.id}
 
 @app.get("/admin/users")
-def admin_users(session: Session = Depends(db), x_admin_secret: str = Header(default="")):
-    require_admin(x_admin_secret)
+def admin_users(session: Session = Depends(db), x_admin_secret: str = Header(default=""),
+                x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
     return [{"telegram_id": user.telegram_id, "username": user.username,
              "first_name": user.first_name, "vip": vip_is_active(user),
              "points": user.points, "balance_eur": str(user.euro_balance),
@@ -505,8 +547,9 @@ def admin_users(session: Session = Depends(db), x_admin_secret: str = Header(def
             for user in session.query(User).order_by(User.id.desc()).limit(500).all()]
 
 @app.get("/admin/withdrawals")
-def admin_withdrawals(session: Session = Depends(db), x_admin_secret: str = Header(default="")):
-    require_admin(x_admin_secret)
+def admin_withdrawals(session: Session = Depends(db), x_admin_secret: str = Header(default=""),
+                      x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
     result = []
     for withdrawal in session.query(Withdrawal).order_by(Withdrawal.created_at.desc()).limit(500).all():
         user = session.query(User).filter_by(id=withdrawal.user_id).first()
@@ -518,8 +561,9 @@ def admin_withdrawals(session: Session = Depends(db), x_admin_secret: str = Head
 
 @app.post("/admin/withdrawals/{withdrawal_id}/status")
 def admin_withdrawal_status(withdrawal_id: int, status: str, session: Session = Depends(db),
-                            x_admin_secret: str = Header(default="")):
-    require_admin(x_admin_secret)
+                            x_admin_secret: str = Header(default=""),
+                            x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
     if status not in ("approved", "rejected", "paid"):
         raise HTTPException(400, "Statut invalide.")
     withdrawal = session.query(Withdrawal).filter_by(id=withdrawal_id).first()
@@ -575,8 +619,9 @@ def request_withdrawal(payload: WithdrawalIn, session: Session = Depends(db),
 
 @app.post("/admin/users/{telegram_id}/vip")
 def set_vip(telegram_id: str, enabled: bool, days: int = 30, session: Session = Depends(db),
-            x_admin_secret: str = Header(default="")):
-    require_admin(x_admin_secret)
+            x_admin_secret: str = Header(default=""),
+            x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
     user = session.query(User).filter_by(telegram_id=telegram_id).first()
     if not user:
         raise HTTPException(404, "Utilisateur introuvable.")
