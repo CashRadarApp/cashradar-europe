@@ -29,7 +29,7 @@ REF_BONUS = Decimal(os.getenv("REFERRAL_BONUS_EUR", "50"))
 REF_RATE = Decimal(os.getenv("REFERRAL_COMMISSION_RATE", "0.10"))
 # Les gains sont comptabilisés indépendamment de l'activation des demandes de retrait.
 WITHDRAWALS_ENABLED = os.getenv("ENABLE_REAL_REWARDS", "false").lower() == "true"
-VIP_PRICE_STARS = int(os.getenv("VIP_PRICE_STARS", "500"))
+VIP_PRICE_STARS = int(os.getenv("VIP_PRICE_STARS", "1500"))
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./cache_radar.db")
 CENT = Decimal("0.01")
@@ -127,7 +127,7 @@ class Withdrawal(Base):
     created_at = Column(DateTime, default=utc_now)
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="Cache Radar API", version="0.5.0")
+app = FastAPI(title="Cache Radar API", version="0.5.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 def db():
@@ -269,9 +269,10 @@ def quizzes(kind: str = "free", session: Session = Depends(db), user: User = Dep
     cutoff = paris_day_start_utc()
     used = attempts_in_last_24h(session, user.id, kind)
     remaining = max(0, limit - used)
-    answered_ids = {row[0] for row in session.query(Attempt.quiz_id).filter(
-        Attempt.user_id == user.id, Attempt.created_at >= cutoff
-    ).all()}
+    answered_ids = {row[0] for row in session.query(Attempt.quiz_id).join(
+        Quiz, Attempt.quiz_id == Quiz.id
+    ).filter(Attempt.user_id == user.id, Quiz.kind == kind,
+             Attempt.created_at >= cutoff).all()}
     query = session.query(Quiz).filter_by(kind=kind, active=True)
     if answered_ids:
         query = query.filter(~Quiz.id.in_(answered_ids))
@@ -293,40 +294,54 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db),
         raise HTTPException(404, "Quiz introuvable.")
     if quiz.kind == "vip" and not vip_is_active(user):
         raise HTTPException(403, "Accès VIP requis.")
-    cutoff = paris_day_start_utc()
+    now = utc_now()
+    cutoff = paris_day_start_utc(now)
     if session.query(Attempt).filter(Attempt.user_id == user.id, Attempt.quiz_id == quiz.id,
                                      Attempt.created_at >= cutoff).first():
         raise HTTPException(409, "Quiz déjà répondu aujourd'hui. De nouvelles questions seront disponibles à minuit (heure de Paris).")
     limit = 15 if quiz.kind == "free" else 30
-    if attempts_in_last_24h(session, user.id, quiz.kind) >= limit:
+    used = attempts_in_last_24h(session, user.id, quiz.kind)
+    if used >= limit:
         raise HTTPException(429, f"Limite quotidienne de {limit} quiz atteinte. Le compteur sera renouvelé à minuit (heure de Paris).")
     options = json.loads(quiz.options_json)
     if payload.option_index >= len(options):
         raise HTTPException(400, "Réponse invalide.")
     correct = payload.option_index == quiz.correct_index
-    now = utc_now()
-    reward = POINT_VALUE.quantize(CENT, rounding=ROUND_HALF_UP)
     paris_day_key = now.astimezone(PARIS_TZ).date().isoformat()
     session.add(Attempt(user_id=user.id, quiz_id=quiz.id, correct=correct,
                         created_at=now, day_key=paris_day_key))
-    user.points = int(user.points or 0) + 1
-    user.euro_balance = (Decimal(user.euro_balance or 0) + reward).quantize(CENT)
-    session.add(Ledger(user_id=user.id, amount_eur=reward, kind="quiz_reward",
-                       note=f"Récompense du quiz #{quiz.id}"))
-    if user.referred_by:
-        sponsor = session.query(User).filter_by(id=user.referred_by).first()
-        if sponsor:
-            commission = (reward * REF_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
-            if commission:
-                sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0) + commission).quantize(CENT)
-                session.add(Ledger(user_id=sponsor.id, amount_eur=commission,
-                                   kind="referral_commission",
-                                   note=f"Commission 10 % — filleul {user.telegram_id}"))
+
+    reward = Decimal("0.00")
+    commission = Decimal("0.00")
+    if correct:
+        reward = POINT_VALUE.quantize(CENT, rounding=ROUND_HALF_UP)
+        user.points = int(user.points or 0) + 1
+        user.euro_balance = (Decimal(user.euro_balance or 0) + reward).quantize(CENT)
+        session.add(Ledger(user_id=user.id, amount_eur=reward, kind="quiz_reward",
+                           note=f"Récompense du quiz #{quiz.id}"))
+        if user.referred_by:
+            sponsor = session.query(User).filter_by(id=user.referred_by).first()
+            if sponsor:
+                commission = (reward * REF_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
+                if commission:
+                    sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0) + commission).quantize(CENT)
+                    session.add(Ledger(user_id=sponsor.id, amount_eur=commission,
+                                       kind="referral_commission",
+                                       note=f"Commission 10 % — filleul {user.telegram_id}"))
+
     session.commit()
     session.refresh(user)
-    return {"correct": correct, "correct_index": quiz.correct_index, "points": user.points,
-            "balance_eur": str(user.euro_balance), "reward_eur": str(reward),
-            "rewards_enabled": True}
+    completed = attempts_in_last_24h(session, user.id, quiz.kind)
+    remaining = max(0, limit - completed)
+    next_reset = next_paris_midnight_utc(now).isoformat()
+    return {
+        "correct": correct, "correct_index": quiz.correct_index, "points": user.points,
+        "balance_eur": str(user.euro_balance), "reward_eur": str(reward),
+        "commission_eur": str(commission), "rewards_enabled": True,
+        "completed": completed, "remaining": remaining, "limit": limit,
+        "renewal_timezone": "Europe/Paris", "next_renewal_at": next_reset,
+        "next_reset_at": next_reset
+    }
 
 @app.post("/referrals/apply")
 def apply_referral(payload: ReferralIn, session: Session = Depends(db), user: User = Depends(current_user)):
@@ -346,19 +361,18 @@ async def create_vip_invoice(user: User = Depends(current_user)):
         raise HTTPException(409, "Ton accès VIP est déjà actif.")
     if not BOT_TOKEN:
         raise HTTPException(503, "BOT_TOKEN non configuré.")
-    if VIP_PRICE_STARS != 500:
-        raise HTTPException(503, "Configure VIP_PRICE_STARS à 500.")
     payload = f"cache-radar-vip-monthly:{user.telegram_id}:{secrets.token_urlsafe(12)}"
     body = {"title": "Cache Radar VIP", "description": "Accès VIP Cache Radar pendant 30 jours.",
             "payload": payload, "currency": "XTR",
-            "prices": [{"label": "Accès VIP 30 jours", "amount": 500}],
+            "prices": [{"label": "Accès VIP 30 jours", "amount": VIP_PRICE_STARS}],
             "subscription_period": 2592000}
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/createInvoiceLink", json=body)
     data = response.json()
     if not response.is_success or not data.get("ok"):
         raise HTTPException(502, "Telegram n'a pas pu créer la facture VIP.")
-    return {"invoice_url": data["result"], "currency": "XTR", "price_stars": 500, "period_days": 30}
+    return {"invoice_url": data["result"], "currency": "XTR",
+            "price_stars": VIP_PRICE_STARS, "period_days": 30}
 
 async def telegram_call(method, payload):
     if not BOT_TOKEN:
@@ -420,7 +434,7 @@ async def handle_bot_message(message, session):
     elif command in ("/app", "/quiz"):
         await send_bot_message(chat_id, "Ouvre Cache Radar pour accéder aux quiz, consulter tes points et suivre ton compte.")
     elif command == "/vip":
-        await send_bot_message(chat_id, "⭐ Cache Radar VIP\nAccès VIP pendant 30 jours. Tarif : 500 Stars.\nL'achat se fait dans l'application avec Telegram Stars.")
+        await send_bot_message(chat_id, f"⭐ Cache Radar VIP\nAccès VIP pendant 30 jours. Tarif : {VIP_PRICE_STARS} Stars.\nL'achat se fait dans l'application avec Telegram Stars.")
     elif command == "/wallet":
         if user:
             await send_bot_message(chat_id, f"👛 Ton portefeuille Cache Radar\nPoints : {user.points}\nSolde comptabilisé : {Decimal(user.euro_balance or 0):.2f} €\nRetraits manuels : {'activés' if WITHDRAWALS_ENABLED else 'en attente de configuration'}")
@@ -445,7 +459,7 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
         parts = payload.split(":")
         valid_user = (len(parts) >= 3 and parts[0] == "cache-radar-vip-monthly"
                       and parts[1] == str(checkout.get("from", {}).get("id")))
-        valid = valid_user and checkout.get("currency") == "XTR" and checkout.get("total_amount") == 500
+        valid = valid_user and checkout.get("currency") == "XTR" and checkout.get("total_amount") == VIP_PRICE_STARS
         await telegram_call("answerPreCheckoutQuery", {
             "pre_checkout_query_id": checkout["id"], "ok": bool(valid),
             **({"error_message": "Facture VIP invalide. Recommence depuis Cache Radar."} if not valid else {})
@@ -455,7 +469,7 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
     payment = message.get("successful_payment")
     if payment:
         uid = str(message.get("from", {}).get("id", ""))
-        if payment.get("currency") != "XTR" or not uid or payment.get("total_amount") != 500:
+        if payment.get("currency") != "XTR" or not uid or payment.get("total_amount") != VIP_PRICE_STARS:
             raise HTTPException(400, "Paiement Telegram invalide.")
         payload = payment.get("invoice_payload", "")
         if not payload.startswith(f"cache-radar-vip-monthly:{uid}:"):
