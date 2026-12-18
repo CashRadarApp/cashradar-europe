@@ -1,10 +1,10 @@
-import os, json, hmac, hashlib, time, urllib.parse, secrets, re, random, html
+import os, json, hmac, hashlib, time, urllib.parse, secrets, re, random, html, threading
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Depends, Request
+from fastapi import FastAPI, Header, HTTPException, Depends, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import httpx
@@ -252,63 +252,196 @@ def credit_referral_bonus(session, new_user_record, sponsor):
 QUIZZAPI_CATEGORIES = ("culture_generale", "histoire", "geographie", "science", "art_litterature",
                        "tv_cinema", "sport", "musique", "jeux_videos", "gastronomie")
 QUIZZAPI_DIFFICULTIES = ("facile", "moyen", "difficile")
-def import_external_quizzes(session, kind, minimum_needed):
-    count = session.query(Quiz).filter_by(kind=kind, active=True).count()
-    if count >= minimum_needed: return 0
-    existing = {q.strip().casefold() for (q,) in session.query(Quiz.question).all()}
+QUIZ_BANK_TARGET = max(1000, int(os.getenv("QUIZ_BANK_TARGET", "1000")))
+QUIZ_IMPORT_LOCK = threading.Lock()
+QUIZ_IMPORT_CURSOR = 0
+
+def import_external_quizzes(session, preferred_kind="free", batch_requests=2):
+    """Importe un petit lot à la fois ; l'échec du fournisseur ne bloque jamais les quiz."""
+    global QUIZ_IMPORT_CURSOR
+    total = session.query(Quiz).filter_by(active=True).count()
+    if total >= QUIZ_BANK_TARGET:
+        return 0
+
+    counts = {
+        kind: session.query(Quiz).filter_by(kind=kind, active=True).count()
+        for kind in ("free", "vip")
+    }
+    existing = {
+        (question or "").strip().casefold()
+        for (question,) in session.query(Quiz.question).all()
+        if question
+    }
     imported = 0
-    # Maximum 2 requêtes HTTP par appel, délai total borné et appels espacés entre chargements.
-    for category, difficulty in (("culture_generale","facile"), ("histoire","moyen")):
-        if count + imported >= minimum_needed: break
+
+    for _ in range(max(1, min(int(batch_requests), 2))):
+        if total + imported >= QUIZ_BANK_TARGET:
+            break
+
+        category_index = QUIZ_IMPORT_CURSOR % len(QUIZZAPI_CATEGORIES)
+        difficulty_index = (QUIZ_IMPORT_CURSOR // len(QUIZZAPI_CATEGORIES)) % len(QUIZZAPI_DIFFICULTIES)
+        category = QUIZZAPI_CATEGORIES[category_index]
+        difficulty = QUIZZAPI_DIFFICULTIES[difficulty_index]
+        QUIZ_IMPORT_CURSOR += 1
+
+        # On remplit d'abord le type demandé, puis on équilibre les banques.
+        if counts[preferred_kind] < 30:
+            destination_kind = preferred_kind
+        else:
+            destination_kind = "free" if counts["free"] <= counts["vip"] else "vip"
+
         try:
-            response = httpx.get("https://quizzapi.fr/api/v2/quiz",
-                                 params={"limit": 50, "category": category, "difficulty": difficulty}, timeout=4.0)
+            response = httpx.get(
+                "https://quizzapi.fr/api/v2/quiz",
+                params={"limit": 50, "category": category, "difficulty": difficulty},
+                timeout=5.0
+            )
             response.raise_for_status()
             payload = response.json()
             questions = payload.get("quizzes", []) if isinstance(payload, dict) else []
+            if not isinstance(questions, list):
+                continue
+
             for item in questions:
-                if not isinstance(item, dict): continue
-                question = html.unescape(str(item.get("question", "")).strip())
-                answer_text = html.unescape(str(item.get("answer", "")).strip())
+                if not isinstance(item, dict):
+                    continue
+
+                question = html.unescape(str(item.get("question") or "").strip())
+                answer_text = html.unescape(str(item.get("answer") or "").strip())
                 bad_raw = item.get("badAnswers", [])
-                bad = [html.unescape(str(x).strip()) for x in bad_raw if str(x).strip()] if isinstance(bad_raw, list) else []
-                if not question or not answer_text or len(bad) < 3 or question.casefold() in existing: continue
-                options = [answer_text] + bad[:3]; random.shuffle(options)
-                session.add(Quiz(title=str(item.get("category") or category).replace("_"," ").title(),
-                                 question=question, options_json=json.dumps(options, ensure_ascii=False),
-                                 correct_index=options.index(answer_text), kind=kind, active=True))
-                existing.add(question.casefold()); imported += 1
-                if count + imported >= minimum_needed: break
+                bad_answers = [
+                    html.unescape(str(value).strip())
+                    for value in bad_raw
+                    if isinstance(value, (str, int, float)) and str(value).strip()
+                ] if isinstance(bad_raw, list) else []
+
+                if not question or not answer_text or question.casefold() in existing:
+                    continue
+
+                options = []
+                for value in [answer_text] + bad_answers:
+                    if value and value.casefold() not in {option.casefold() for option in options}:
+                        options.append(value)
+                if len(options) < 4:
+                    continue
+
+                options = options[:4]
+                random.shuffle(options)
+                session.add(Quiz(
+                    title=str(item.get("category") or category).replace("_", " ").title(),
+                    question=question,
+                    options_json=json.dumps(options, ensure_ascii=False),
+                    correct_index=options.index(answer_text),
+                    kind=destination_kind,
+                    active=True
+                ))
+                existing.add(question.casefold())
+                imported += 1
+                counts[destination_kind] += 1
+                if total + imported >= QUIZ_BANK_TARGET:
+                    break
+
             session.commit()
         except Exception as exc:
-            session.rollback(); print(f"Import QuizzAPI ({category}/{difficulty}) indisponible: {exc}")
+            session.rollback()
+            print(f"Import QuizzAPI ({category}/{difficulty}) indisponible : {exc}")
+
     return imported
 
+
+def import_quiz_bank_task(preferred_kind="free"):
+    """Tâche courte exécutée après la réponse HTTP, avec verrou anti-imports concurrents."""
+    if not QUIZ_IMPORT_LOCK.acquire(blocking=False):
+        return
+    session = SessionLocal()
+    try:
+        added = import_external_quizzes(session, preferred_kind=preferred_kind, batch_requests=2)
+        if added:
+            total = session.query(Quiz).filter_by(active=True).count()
+            print(f"Banque de quiz : +{added} questions ; total {total}/{QUIZ_BANK_TARGET}.")
+    except Exception as exc:
+        session.rollback()
+        print(f"Import de la banque interrompu sans bloquer l'application : {exc}")
+    finally:
+        session.close()
+        QUIZ_IMPORT_LOCK.release()
+
+
 def get_daily_quiz_ids(session, kind, limit, day_key):
-    selected = session.query(QuizDailySelection).filter_by(day_key=day_key, kind=kind).order_by(QuizDailySelection.position.asc()).all()
-    if selected: return [r.quiz_id for r in selected]
-    # Import limité à deux appels courts : évite les longues séries de requêtes externes.
-    import_external_quizzes(session, kind, limit)
+    selected = session.query(QuizDailySelection).filter_by(
+        day_key=day_key, kind=kind
+    ).order_by(QuizDailySelection.position.asc()).all()
+    selected_ids = [row.quiz_id for row in selected]
+
+    # Complète une sélection déjà créée si la banque a grandi depuis sa création.
+    if len(selected_ids) < limit:
+        candidates = session.query(Quiz).filter_by(kind=kind, active=True).all()
+        already_selected = set(selected_ids)
+        recent_rows = session.query(QuizDailySelection.quiz_id).filter(
+            QuizDailySelection.kind == kind,
+            QuizDailySelection.day_key >= (
+                datetime.now(PARIS_TZ).date() - timedelta(days=90)
+            ).isoformat()
+        ).all()
+        recent_ids = {row[0] for row in recent_rows}
+        fresh = [quiz for quiz in candidates
+                 if quiz.id not in recent_ids and quiz.id not in already_selected]
+        recently_used = [quiz for quiz in candidates
+                         if quiz.id in recent_ids and quiz.id not in already_selected]
+        random.shuffle(fresh)
+        random.shuffle(recently_used)
+        additions = (fresh + recently_used)[:limit - len(selected_ids)]
+        next_position = max((row.position for row in selected), default=-1) + 1
+
+        try:
+            for offset, quiz in enumerate(additions):
+                session.add(QuizDailySelection(
+                    day_key=day_key, kind=kind, quiz_id=quiz.id,
+                    position=next_position + offset
+                ))
+            if additions:
+                session.commit()
+                selected_ids.extend(quiz.id for quiz in additions)
+        except IntegrityError:
+            session.rollback()
+            selected_ids = [
+                row.quiz_id for row in session.query(QuizDailySelection).filter_by(
+                    day_key=day_key, kind=kind
+                ).order_by(QuizDailySelection.position.asc()).all()
+            ]
+        return selected_ids
+
+    if selected_ids:
+        return selected_ids
+
     candidates = session.query(Quiz).filter_by(kind=kind, active=True).all()
     recent_rows = session.query(QuizDailySelection.quiz_id).filter(
         QuizDailySelection.kind == kind,
-        QuizDailySelection.day_key >= (datetime.now(PARIS_TZ).date() - timedelta(days=90)).isoformat()).all()
-    excluded = {r[0] for r in recent_rows}
-    fresh = [q for q in candidates if q.id not in excluded]
-    recent = [q for q in candidates if q.id in excluded]
+        QuizDailySelection.day_key >= (
+            datetime.now(PARIS_TZ).date() - timedelta(days=90)
+        ).isoformat()
+    ).all()
+    recent_ids = {row[0] for row in recent_rows}
+    fresh = [quiz for quiz in candidates if quiz.id not in recent_ids]
+    recently_used = [quiz for quiz in candidates if quiz.id in recent_ids]
     random.shuffle(fresh)
-    random.shuffle(recent)
-    # Priorité aux questions non proposées depuis 90 jours, puis complément si la banque est petite.
-    chosen = (fresh + recent)[:limit]
+    random.shuffle(recently_used)
+    chosen = (fresh + recently_used)[:limit]
+
     try:
-        for pos, quiz in enumerate(chosen):
-            session.add(QuizDailySelection(day_key=day_key, kind=kind, quiz_id=quiz.id, position=pos))
+        for position, quiz in enumerate(chosen):
+            session.add(QuizDailySelection(
+                day_key=day_key, kind=kind, quiz_id=quiz.id, position=position
+            ))
         session.commit()
     except IntegrityError:
         session.rollback()
-        # Une autre requête a gagné la création de la sélection quotidienne.
-        return [r.quiz_id for r in session.query(QuizDailySelection).filter_by(day_key=day_key, kind=kind).order_by(QuizDailySelection.position.asc()).all()]
-    return [q.id for q in chosen]
+        return [
+            row.quiz_id for row in session.query(QuizDailySelection).filter_by(
+                day_key=day_key, kind=kind
+            ).order_by(QuizDailySelection.position.asc()).all()
+        ]
+    return [quiz.id for quiz in chosen]
 
 @app.get("/health")
 def health(): return {"ok": True, "service": "Cache Radar API"}
@@ -319,8 +452,13 @@ def auth_telegram(x_telegram_init_data: str = Header(default=""), session: Sessi
 def me(user: User = Depends(current_user)): return profile(user)
 
 @app.get("/quizzes")
-def quizzes(kind: str = "free", session: Session = Depends(db), user: User = Depends(current_user)):
+def quizzes(kind: str = "free", background_tasks: BackgroundTasks = None,
+            session: Session = Depends(db), user: User = Depends(current_user)):
     if kind not in ("free","vip"): raise HTTPException(400, "Catégorie invalide.")
+    # L'alimentation de la banque démarre après l'envoi de la réponse, sans attente côté joueur.
+    total_bank = session.query(Quiz).filter_by(active=True).count()
+    if total_bank < QUIZ_BANK_TARGET and background_tasks is not None:
+        background_tasks.add_task(import_quiz_bank_task, kind)
     if kind == "vip" and not vip_is_active(user): return {"locked": True, "join_url": VIP_JOIN_URL, "quizzes": []}
     limit = 15 if kind == "free" else 30
     now = utc_now(); day_key = paris_day_key(now); used = attempts_in_last_24h(session, user.id, kind)
