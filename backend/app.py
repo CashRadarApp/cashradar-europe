@@ -20,7 +20,9 @@ PARIS_TZ = ZoneInfo("Europe/Paris")
 VIP_JOIN_URL = os.getenv("VIP_JOIN_URL", "https://t.me/")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://cashradar-frontend.onrender.com").rstrip("/")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "CashRadarEuropeBot").lstrip("@")
-POINT_VALUE = Decimal(os.getenv("POINT_VALUE_EUR", "0.15"))
+POINT_VALUE = Decimal("0.33")
+POINTS_PER_CONVERSION = 100
+POINTS_CONVERSION_REWARD = Decimal("10.00")
 MIN_WITHDRAWAL = max(Decimal(os.getenv("WITHDRAWAL_MIN_EUR", "2000")), Decimal("2000.00"))
 TELEGRAM_MISSION_CHANNEL = os.getenv("TELEGRAM_MISSION_CHANNEL", "@cashradarfr")
 TELEGRAM_MISSION_REWARD = Decimal("200.00")
@@ -156,7 +158,7 @@ class FlameClaim(Base):
 FLAME_REWARDS = tuple(Decimal(value) for value in ("5.00", "10.00", "15.00", "20.00", "25.00", "30.00", "50.00"))
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="Cache Radar API", version="0.8.1")
+app = FastAPI(title="Cache Radar API", version="0.8.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 def db():
@@ -386,31 +388,6 @@ def get_daily_quiz_ids(session, kind, limit, day_key):
 
 @app.get("/health")
 def health(): return {"ok": True, "service": "Cache Radar API"}
-
-# Configure le webhook Telegram automatiquement à chaque démarrage du service Render.
-@app.on_event("startup")
-async def configure_telegram_webhook():
-    if not BOT_TOKEN:
-        print("Webhook Telegram non configuré : BOT_TOKEN est absent.")
-        return
-    if not TELEGRAM_WEBHOOK_SECRET:
-        print("Webhook Telegram non configuré : TELEGRAM_WEBHOOK_SECRET est absent.")
-        return
-
-    base_url = (os.getenv("RENDER_EXTERNAL_URL") or "https://cash-radar-europe.onrender.com").rstrip("/")
-    webhook_url = f"{base_url}/telegram/webhook"
-    try:
-        result = await telegram_call("setWebhook", {
-            "url": webhook_url,
-            "secret_token": TELEGRAM_WEBHOOK_SECRET,
-            "allowed_updates": ["message", "edited_message", "pre_checkout_query"],
-            "drop_pending_updates": False,
-        })
-        print(f"Webhook Telegram configuré : {webhook_url} (résultat={result})")
-    except Exception as exc:
-        # Ne bloque pas le démarrage de l'API si Telegram est temporairement indisponible.
-        print(f"Échec de configuration du webhook Telegram : {exc}")
-
 @app.post("/auth/telegram")
 def auth_telegram(x_telegram_init_data: str = Header(default=""), session: Session = Depends(db)):
     return profile(current_user(x_telegram_init_data, session))
@@ -456,24 +433,45 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db), user
     correct = payload.option_index == quiz.correct_index
     attempt = Attempt(user_id=user.id, quiz_id=quiz.id, correct=correct, created_at=now, day_key=day_key)
     session.add(attempt); reward = Decimal("0.00"); commission = Decimal("0.00")
+    conversion_eur = Decimal("0.00")
+    converted_points = 0
     if correct:
-        reward = POINT_VALUE.quantize(CENT, rounding=ROUND_HALF_UP); user.points = int(user.points or 0)+1
-        user.euro_balance = (Decimal(user.euro_balance or 0)+reward).quantize(CENT)
+        reward = POINT_VALUE.quantize(CENT, rounding=ROUND_HALF_UP)
+        user.points = int(user.points or 0) + 1
+        user.euro_balance = (Decimal(user.euro_balance or 0) + reward).quantize(CENT)
         session.add(Ledger(user_id=user.id, amount_eur=reward, kind="quiz_reward", note=f"Récompense du quiz #{quiz.id}"))
+
+        # Convertit automatiquement chaque tranche complète de 100 points.
+        conversion_count = int(user.points or 0) // POINTS_PER_CONVERSION
+        if conversion_count:
+            converted_points = conversion_count * POINTS_PER_CONVERSION
+            conversion_eur = (POINTS_CONVERSION_REWARD * conversion_count).quantize(CENT)
+            user.points = int(user.points or 0) - converted_points
+            user.euro_balance = (Decimal(user.euro_balance or 0) + conversion_eur).quantize(CENT)
+            session.add(Ledger(
+                user_id=user.id,
+                amount_eur=conversion_eur,
+                kind="points_conversion",
+                note=f"Conversion automatique de {converted_points} points en {conversion_eur:.2f} €",
+            ))
+
         if user.referred_by:
             sponsor = session.query(User).filter_by(id=user.referred_by).first()
             if sponsor:
                 commission = (reward*REF_RATE).quantize(CENT,rounding=ROUND_HALF_UP)
                 if commission:
                     sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0)+commission).quantize(CENT)
-                    session.add(Ledger(user_id=sponsor.id,amount_eur=commission,kind="referral_commission",
+                    session.add(Ledger(user_id=sponsor.id, amount_eur=commission, kind="referral_commission",
                         note=f"Commission {REF_RATE*100:g} % — filleul {user.telegram_id}"))
     try: session.commit()
     except IntegrityError:
         session.rollback(); raise HTTPException(409, "Réponse déjà enregistrée. Ce quiz ne peut être joué qu'une fois aujourd'hui.")
     session.refresh(user); completed = attempts_in_last_24h(session,user.id,quiz.kind); reset = next_paris_midnight_utc(now).isoformat()
     return {"correct":correct,"correct_index":quiz.correct_index,"points":user.points,"balance_eur":str(user.euro_balance),
-        "reward_eur":str(reward),"commission_eur":str(commission),"rewards_enabled":True,"completed":completed,
+        "reward_eur":str(reward),"commission_eur":str(commission),
+        "converted_points":converted_points,"conversion_eur":str(conversion_eur),
+        "points_per_conversion":POINTS_PER_CONVERSION,"conversion_reward_eur":str(POINTS_CONVERSION_REWARD),
+        "rewards_enabled":True,"completed":completed,
         "remaining":max(0,limit-completed),"limit":limit,"renewal_timezone":"Europe/Paris","next_renewal_at":reset,"next_reset_at":reset}
 
 @app.post("/referrals/apply")
@@ -630,6 +628,7 @@ def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
     withdrawals=session.query(Withdrawal).filter_by(user_id=user.id).order_by(Withdrawal.created_at.desc()).limit(20).all()
     mission_claim = session.query(TelegramMissionClaim).filter_by(user_id=user.id).first()
     return {"balance_eur":str(user.euro_balance),"points":user.points,"point_value_eur":str(POINT_VALUE),
+        "points_per_conversion":POINTS_PER_CONVERSION,"conversion_reward_eur":str(POINTS_CONVERSION_REWARD),
         "minimum_withdrawal_eur":str(MIN_WITHDRAWAL),"rewards_enabled":True,"withdrawals_enabled":WITHDRAWALS_ENABLED,
         "telegram_mission_completed": bool(mission_claim),
         "ledger":[{"amount_eur":str(x.amount_eur),"kind":x.kind,"note":x.note,"date":as_utc(x.created_at).isoformat()} for x in ledger],
