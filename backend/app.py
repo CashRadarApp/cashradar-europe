@@ -628,10 +628,78 @@ class PartnerDecisionIn(BaseModel):
 @app.get("/partners/status")
 def partner_status(session: Session = Depends(db), user: User = Depends(current_user)):
     application = session.query(PartnerApplication).filter_by(user_id=user.id).first()
-    referrals = session.query(User).filter_by(referred_by=user.id).count() if getattr(user, "partner_status", "free") == "approved" else 0
-    commission_rows = session.query(Ledger).filter_by(user_id=user.id, kind="referral_commission").all()
-    total_commission = sum((Decimal(row.amount_eur or 0) for row in commission_rows if Decimal(row.amount_eur or 0) > 0), Decimal("0.00"))
     approved = getattr(user, "partner_status", "free") == "approved"
+
+    # Le tableau de bord reprend uniquement les filleuls et mouvements réellement enregistrés.
+    referral_users = (session.query(User)
+                      .filter(User.referred_by == user.id)
+                      .order_by(User.created_at.desc(), User.id.desc())
+                      .all())
+    commission_rows = (session.query(Ledger)
+                       .filter(Ledger.user_id == user.id,
+                               Ledger.kind == "referral_commission",
+                               Ledger.amount_eur > 0)
+                       .order_by(Ledger.created_at.desc(), Ledger.id.desc())
+                       .all())
+    bonus_rows = (session.query(Ledger)
+                  .filter(Ledger.user_id == user.id,
+                          Ledger.kind == "referral_bonus",
+                          Ledger.amount_eur > 0)
+                  .order_by(Ledger.created_at.desc(), Ledger.id.desc())
+                  .all())
+
+    total_commission = sum((Decimal(row.amount_eur or 0) for row in commission_rows), Decimal("0.00"))
+    total_bonus = sum((Decimal(row.amount_eur or 0) for row in bonus_rows), Decimal("0.00"))
+
+    # Evolution sur les six derniers mois calendaires, selon l'heure de Paris.
+    local_today = utc_now().astimezone(PARIS_TZ).date()
+    month_cursor = local_today.replace(day=1)
+    month_starts = []
+    for _ in range(6):
+        month_starts.append(month_cursor)
+        month_cursor = (month_cursor - timedelta(days=1)).replace(day=1)
+    month_starts.reverse()
+    evolution = []
+    for month_start in month_starts:
+        if month_start.month == 12:
+            next_month = month_start.replace(year=month_start.year + 1, month=1)
+        else:
+            next_month = month_start.replace(month=month_start.month + 1)
+        start_utc = datetime.combine(month_start, datetime.min.time(), tzinfo=PARIS_TZ).astimezone(timezone.utc)
+        end_utc = datetime.combine(next_month, datetime.min.time(), tzinfo=PARIS_TZ).astimezone(timezone.utc)
+        new_referrals = sum(
+            1 for referred in referral_users
+            if referred.created_at and start_utc <= as_utc(referred.created_at) < end_utc
+        )
+        month_commission = sum(
+            (Decimal(row.amount_eur or 0) for row in commission_rows
+             if row.created_at and start_utc <= as_utc(row.created_at) < end_utc),
+            Decimal("0.00")
+        )
+        month_bonus = sum(
+            (Decimal(row.amount_eur or 0) for row in bonus_rows
+             if row.created_at and start_utc <= as_utc(row.created_at) < end_utc),
+            Decimal("0.00")
+        )
+        evolution.append({
+            "month": month_start.strftime("%Y-%m"),
+            "referrals": new_referrals,
+            "commission_eur": str(month_commission.quantize(CENT)),
+            "bonus_eur": str(month_bonus.quantize(CENT)),
+        })
+
+    recent_referrals = []
+    for referred in referral_users[:50]:
+        display_name = (referred.first_name or "").strip() or (
+            ("@" + referred.username.lstrip("@")) if referred.username else "Membre"
+        )
+        recent_referrals.append({
+            "name": display_name,
+            "joined_at": as_utc(referred.created_at).isoformat() if referred.created_at else None,
+            "vip": vip_is_active(referred),
+            "partner": getattr(referred, "partner_status", "free") == "approved",
+        })
+
     return {
         "partner_status": getattr(user, "partner_status", "free"),
         "application": None if not application else {
@@ -641,11 +709,15 @@ def partner_status(session: Session = Depends(db), user: User = Depends(current_
         },
         "referral_code": user.referral_code if approved else None,
         "referral_link": f"https://t.me/{BOT_USERNAME}?start={user.referral_code}" if approved else None,
-        "referrals_count": referrals,
+        "referrals_count": len(referral_users),
+        "referrals": recent_referrals,
         "commission_total_eur": str(total_commission.quantize(CENT)),
-        "commission_rate": str(PARTNER_COMMISSION_RATE),
-        "referrer_bonus_eur": str(PARTNER_REFERRER_BONUS),
-        "new_member_bonus_eur": str(PARTNER_NEW_MEMBER_BONUS),
+        "bonus_total_eur": str(total_bonus.quantize(CENT)),
+        "referral_gains_total_eur": str((total_commission + total_bonus).quantize(CENT)),
+        "commission_rate": str(PARTNER_COMMISSION_RATE if approved else REF_RATE),
+        "referrer_bonus_eur": str(PARTNER_REFERRER_BONUS if approved else REF_BONUS),
+        "new_member_bonus_eur": str(PARTNER_NEW_MEMBER_BONUS if approved else REF_BONUS),
+        "evolution": evolution,
     }
 
 @app.post("/partners/apply")
