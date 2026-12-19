@@ -8,7 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Depends, Request, Background
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import httpx
-from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, ForeignKey, Numeric, UniqueConstraint
+from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, ForeignKey, Numeric, UniqueConstraint, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
 
@@ -28,6 +28,9 @@ TELEGRAM_MISSION_CHANNEL = os.getenv("TELEGRAM_MISSION_CHANNEL", "@cashradarfr")
 TELEGRAM_MISSION_REWARD = Decimal("200.00")
 REF_BONUS = Decimal(os.getenv("REFERRAL_BONUS_EUR", "50"))
 REF_RATE = Decimal(os.getenv("REFERRAL_COMMISSION_RATE", "0.10"))
+PARTNER_REFERRER_BONUS = Decimal("100.00")
+PARTNER_NEW_MEMBER_BONUS = Decimal("50.00")
+PARTNER_COMMISSION_RATE = Decimal("0.50")
 WITHDRAWALS_ENABLED = os.getenv("ENABLE_REAL_REWARDS", "false").lower() == "true"
 VIP_PRICE_STARS = int(os.getenv("VIP_PRICE_STARS", "1500"))
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
@@ -67,6 +70,7 @@ class User(Base):
     vip = Column(Boolean, default=False)
     vip_until = Column(DateTime, nullable=True)
     vip_charge_id = Column(String, default="")
+    partner_status = Column(String(20), nullable=False, default="free")
     points = Column(Integer, default=0)
     euro_balance = Column(Numeric(12, 2), default=0)
     created_at = Column(DateTime, default=utc_now)
@@ -166,9 +170,36 @@ class FlameClaim(Base):
     created_at = Column(DateTime, default=utc_now)
     __table_args__ = (UniqueConstraint("user_id", "day_key", name="uq_flame_user_day"),)
 
+class PartnerApplication(Base):
+    __tablename__ = "partner_applications"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    message = Column(String(1000), nullable=False, default="")
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    admin_note = Column(String(500), nullable=False, default="")
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    reviewed_at = Column(DateTime, nullable=True)
+
+
 FLAME_REWARDS = tuple(Decimal(value) for value in ("5.00", "10.00", "15.00", "20.00", "25.00", "30.00", "50.00"))
 
 Base.metadata.create_all(engine)
+
+def migrate_partner_schema():
+    """Migration additive : conserve les comptes et toutes les données déjà présentes."""
+    with engine.begin() as connection:
+        if DATABASE_URL.startswith("sqlite"):
+            columns = {row[1] for row in connection.execute(text("PRAGMA table_info(users)")).fetchall()}
+        else:
+            columns = {row[0] for row in connection.execute(text(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"
+            )).fetchall()}
+        if "partner_status" not in columns:
+            connection.execute(text(
+                "ALTER TABLE users ADD COLUMN partner_status VARCHAR(20) NOT NULL DEFAULT 'free'"
+            ))
+
+migrate_partner_schema()
 app = FastAPI(title="Cache Radar API", version="0.8.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -280,11 +311,36 @@ def attempts_in_last_24h(session, user_id, kind):
 def profile(user):
     return {"telegram_id": user.telegram_id, "username": user.username, "first_name": user.first_name,
             "vip": vip_is_active(user), "vip_until": as_utc(user.vip_until).isoformat() if user.vip_until else None,
-            "points": user.points, "balance_eur": str(user.euro_balance), "referral_code": user.referral_code}
+            "points": user.points, "balance_eur": str(user.euro_balance), "referral_code": user.referral_code,
+            "partner_status": getattr(user, "partner_status", "free"),
+            "badges": (["PARTENAIRE"] if getattr(user, "partner_status", "free") == "approved" else [])
+                      + (["VIP"] if vip_is_active(user) else
+                         ([] if getattr(user, "partner_status", "free") == "approved" else ["GRATUIT"]))}
 def credit_referral_bonus(session, new_user_record, sponsor):
-    for beneficiary, note in ((new_user_record, "Bonus de bienvenue parrainage"), (sponsor, "Bonus de parrainage")):
-        beneficiary.euro_balance = (Decimal(beneficiary.euro_balance or 0) + REF_BONUS).quantize(CENT)
-        session.add(Ledger(user_id=beneficiary.id, amount_eur=REF_BONUS, kind="referral_bonus", note=note))
+    is_partner = getattr(sponsor, "partner_status", "free") == "approved"
+    member_bonus = PARTNER_NEW_MEMBER_BONUS if is_partner else REF_BONUS
+    sponsor_bonus = PARTNER_REFERRER_BONUS if is_partner else REF_BONUS
+    new_user_record.euro_balance = (Decimal(new_user_record.euro_balance or 0) + member_bonus).quantize(CENT)
+    sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0) + sponsor_bonus).quantize(CENT)
+    session.add(Ledger(user_id=new_user_record.id, amount_eur=member_bonus, kind="referral_bonus",
+        note="Bonus de bienvenue partenaire" if is_partner else "Bonus de bienvenue parrainage"))
+    session.add(Ledger(user_id=sponsor.id, amount_eur=sponsor_bonus, kind="referral_bonus",
+        note="Bonus partenaire" if is_partner else "Bonus de parrainage"))
+
+def credit_partner_commission(session, earning_user, amount, source_label):
+    amount = Decimal(amount or 0).quantize(CENT, rounding=ROUND_HALF_UP)
+    if amount <= 0 or not earning_user.referred_by:
+        return Decimal("0.00")
+    sponsor = session.query(User).filter_by(id=earning_user.referred_by).first()
+    if not sponsor or getattr(sponsor, "partner_status", "free") != "approved":
+        return Decimal("0.00")
+    commission = (amount * PARTNER_COMMISSION_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
+    if commission <= 0:
+        return Decimal("0.00")
+    sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0) + commission).quantize(CENT)
+    session.add(Ledger(user_id=sponsor.id, amount_eur=commission, kind="referral_commission",
+        note=f"Commission partenaire 50 % — {source_label} — filleul {earning_user.telegram_id}"))
+    return commission
 
 # Import externe volontairement limité par requête pour éviter de bloquer le chargement des quiz.
 QUIZZAPI_CATEGORIES = ("culture_generale", "histoire", "geographie", "science", "art_litterature",
@@ -465,13 +521,16 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db), user
                 kind="points_conversion",
                 note=f"Conversion automatique de {converted_points} points en {conversion_eur:.2f} €",
             ))
+            credit_partner_commission(session, user, conversion_eur, "conversion de points")
 
         if user.referred_by:
             sponsor = session.query(User).filter_by(id=user.referred_by).first()
-            if sponsor:
-                commission = (reward*REF_RATE).quantize(CENT,rounding=ROUND_HALF_UP)
+            if sponsor and getattr(sponsor, "partner_status", "free") == "approved":
+                commission = credit_partner_commission(session, user, reward, f"quiz #{quiz.id}")
+            elif sponsor:
+                commission = (reward * REF_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
                 if commission:
-                    sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0)+commission).quantize(CENT)
+                    sponsor.euro_balance = (Decimal(sponsor.euro_balance or 0) + commission).quantize(CENT)
                     session.add(Ledger(user_id=sponsor.id, amount_eur=commission, kind="referral_commission",
                         note=f"Commission {REF_RATE*100:g} % — filleul {user.telegram_id}"))
     try: session.commit()
@@ -492,6 +551,56 @@ def apply_referral(payload: ReferralIn, session: Session = Depends(db), user: Us
     if not sponsor or sponsor.id==user.id: raise HTTPException(400,"Code invalide.")
     user.referred_by=sponsor.id; credit_referral_bonus(session,user,sponsor); session.commit()
     return {"ok":True,"message":"Parrainage enregistré."}
+
+
+
+class PartnerApplicationIn(BaseModel):
+    message: str = Field(default="", max_length=1000)
+
+class PartnerDecisionIn(BaseModel):
+    status: str = Field(pattern="^(approved|rejected)$")
+    admin_note: str = Field(default="", max_length=500)
+
+@app.get("/partners/status")
+def partner_status(session: Session = Depends(db), user: User = Depends(current_user)):
+    application = session.query(PartnerApplication).filter_by(user_id=user.id).first()
+    referrals = session.query(User).filter_by(referred_by=user.id).count() if getattr(user, "partner_status", "free") == "approved" else 0
+    commission_rows = session.query(Ledger).filter_by(user_id=user.id, kind="referral_commission").all()
+    total_commission = sum((Decimal(row.amount_eur or 0) for row in commission_rows if Decimal(row.amount_eur or 0) > 0), Decimal("0.00"))
+    approved = getattr(user, "partner_status", "free") == "approved"
+    return {
+        "partner_status": getattr(user, "partner_status", "free"),
+        "application": None if not application else {
+            "status": application.status, "message": application.message,
+            "admin_note": application.admin_note,
+            "created_at": as_utc(application.created_at).isoformat() if application.created_at else None,
+        },
+        "referral_code": user.referral_code if approved else None,
+        "referral_link": f"https://t.me/{BOT_USERNAME}?start={user.referral_code}" if approved else None,
+        "referrals_count": referrals,
+        "commission_total_eur": str(total_commission.quantize(CENT)),
+        "commission_rate": str(PARTNER_COMMISSION_RATE),
+        "referrer_bonus_eur": str(PARTNER_REFERRER_BONUS),
+        "new_member_bonus_eur": str(PARTNER_NEW_MEMBER_BONUS),
+    }
+
+@app.post("/partners/apply")
+def apply_to_partner_program(payload: PartnerApplicationIn, session: Session = Depends(db), user: User = Depends(current_user)):
+    if getattr(user, "partner_status", "free") == "approved":
+        raise HTTPException(409, "Tu es déjà partenaire.")
+    existing = session.query(PartnerApplication).filter_by(user_id=user.id).first()
+    if existing and existing.status == "pending":
+        raise HTTPException(409, "Ta candidature est déjà en attente.")
+    if existing:
+        existing.message = payload.message.strip()
+        existing.status = "pending"
+        existing.admin_note = ""
+        existing.created_at = utc_now()
+        existing.reviewed_at = None
+    else:
+        session.add(PartnerApplication(user_id=user.id, message=payload.message.strip()))
+    session.commit()
+    return {"ok": True, "status": "pending", "message": "Ta candidature partenaire a été envoyée."}
 
 @app.post("/vip/create-invoice")
 async def create_vip_invoice(user: User = Depends(current_user)):
@@ -596,7 +705,9 @@ def admin_overview(session: Session=Depends(db),x_admin_secret: str=Header(defau
     require_admin(x_admin_secret,x_telegram_init_data)
     return {"users":session.query(User).count(),"vip_users":sum(1 for u in session.query(User).all() if vip_is_active(u)),
         "quiz_count":session.query(Quiz).count(),"pending_withdrawals":session.query(Withdrawal).filter_by(status="pending").count(),
-        "withdrawal_requests_enabled":WITHDRAWALS_ENABLED,"withdrawals_enabled":WITHDRAWALS_ENABLED}
+        "withdrawal_requests_enabled":WITHDRAWALS_ENABLED,"withdrawals_enabled":WITHDRAWALS_ENABLED,
+        "pending_partner_applications":session.query(PartnerApplication).filter_by(status="pending").count(),
+        "partner_users":session.query(User).filter_by(partner_status="approved").count()}
 @app.post("/admin/quizzes")
 def admin_create_quiz(payload: AdminQuizIn,session: Session=Depends(db),x_admin_secret: str=Header(default=""),x_telegram_init_data: str=Header(default="")):
     require_admin(x_admin_secret,x_telegram_init_data)
@@ -776,6 +887,7 @@ async def claim_telegram_mission(session: Session=Depends(db),user: User=Depends
         user.euro_balance = (Decimal(user.euro_balance or 0) + TELEGRAM_MISSION_REWARD).quantize(CENT)
         session.add(Ledger(user_id=user.id, amount_eur=TELEGRAM_MISSION_REWARD,
             kind="telegram_subscription_mission", note="Mission abonnement au canal Telegram @cashradarfr"))
+        credit_partner_commission(session, user, TELEGRAM_MISSION_REWARD, "mission Telegram")
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -826,6 +938,7 @@ def claim_daily_flame(session: Session=Depends(db), user: User=Depends(current_u
     session.add(claim)
     session.add(Ledger(user_id=locked_user.id, amount_eur=reward, kind="daily_flame_reward",
         note=f"Flamme quotidienne {sequence_day}/7 — récompense {reward:.2f} €"))
+    credit_partner_commission(session, locked_user, reward, "flamme quotidienne")
     try:
         session.commit()
     except IntegrityError:
@@ -896,6 +1009,58 @@ def admin_adjust_user(telegram_id: str,payload: AdminUserAdjustmentIn,session: S
     session.commit(); session.refresh(u)
     return {"ok":True,"telegram_id":u.telegram_id,"euro_delta":str(euro),"balance_eur":str(u.euro_balance),
         "points_delta":points,"points":u.points,"message":" et ".join(details)+" appliqué(s)."}
+
+
+@app.get("/admin/partner-applications")
+def admin_partner_applications(session: Session = Depends(db), x_admin_secret: str = Header(default=""),
+                               x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    rows = session.query(PartnerApplication).order_by(PartnerApplication.created_at.desc()).limit(500).all()
+    result = []
+    for application in rows:
+        account = session.query(User).filter_by(id=application.user_id).first()
+        result.append({
+            "id": application.id,
+            "telegram_id": account.telegram_id if account else "",
+            "username": account.username if account else "",
+            "first_name": account.first_name if account else "",
+            "message": application.message,
+            "status": application.status,
+            "admin_note": application.admin_note,
+            "created_at": as_utc(application.created_at).isoformat() if application.created_at else None,
+        })
+    return result
+
+@app.post("/admin/partner-applications/{application_id}/decision")
+def admin_decide_partner_application(application_id: int, payload: PartnerDecisionIn,
+                                     session: Session = Depends(db), x_admin_secret: str = Header(default=""),
+                                     x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    application = session.query(PartnerApplication).filter_by(id=application_id).first()
+    if not application:
+        raise HTTPException(404, "Candidature partenaire introuvable.")
+    account = session.query(User).filter_by(id=application.user_id).with_for_update().first()
+    if not account:
+        raise HTTPException(404, "Utilisateur introuvable.")
+    application.status = payload.status
+    application.admin_note = payload.admin_note.strip()
+    application.reviewed_at = utc_now()
+    account.partner_status = "approved" if payload.status == "approved" else "free"
+    session.commit()
+    return {"ok": True, "status": application.status, "partner_status": account.partner_status,
+            "referral_code": account.referral_code if account.partner_status == "approved" else None}
+
+@app.post("/admin/users/{telegram_id}/partner")
+def admin_set_partner(telegram_id: str, enabled: bool, session: Session = Depends(db),
+                      x_admin_secret: str = Header(default=""), x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    account = session.query(User).filter_by(telegram_id=telegram_id).first()
+    if not account:
+        raise HTTPException(404, "Utilisateur introuvable.")
+    account.partner_status = "approved" if enabled else "free"
+    session.commit()
+    return {"ok": True, "telegram_id": telegram_id, "partner_status": account.partner_status}
+
 @app.post("/admin/users/{telegram_id}/vip")
 def set_vip(telegram_id: str,enabled: bool,days: int=30,session: Session=Depends(db),x_admin_secret: str=Header(default=""),x_telegram_init_data: str=Header(default="")):
     require_admin(x_admin_secret,x_telegram_init_data)
