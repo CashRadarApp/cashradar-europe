@@ -8,7 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Depends, Request, Background
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import httpx
-from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, ForeignKey, Numeric, UniqueConstraint, text
+from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, ForeignKey, Numeric, UniqueConstraint, text, func
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
 
@@ -460,6 +460,70 @@ def auth_telegram(x_telegram_init_data: str = Header(default=""), session: Sessi
     return profile(current_user(x_telegram_init_data, session))
 @app.get("/me")
 def me(user: User = Depends(current_user)): return profile(user)
+
+@app.get("/leaderboard/weekly")
+def weekly_leaderboard(session: Session = Depends(db), user: User = Depends(current_user)):
+    """Classement hebdomadaire symbolique basé sur les bonnes réponses."""
+    now = utc_now()
+    paris_now = now.astimezone(PARIS_TZ)
+    week_start_local = paris_now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=paris_now.weekday())
+    next_week_start_local = week_start_local + timedelta(days=7)
+    week_start_utc = week_start_local.astimezone(timezone.utc)
+    next_week_start_utc = next_week_start_local.astimezone(timezone.utc)
+
+    rows = (session.query(
+                User.id,
+                User.username,
+                User.first_name,
+                func.count(Attempt.id).label("correct_answers"),
+                func.max(Attempt.created_at).label("reached_at")
+            )
+            .join(Attempt, Attempt.user_id == User.id)
+            .filter(
+                Attempt.correct.is_(True),
+                Attempt.created_at >= week_start_utc,
+                Attempt.created_at < next_week_start_utc
+            )
+            .group_by(User.id, User.username, User.first_name)
+            .all())
+
+    ranked = sorted(rows, key=lambda row: (
+        -int(row.correct_answers or 0),
+        as_utc(row.reached_at) if row.reached_at else datetime.max.replace(tzinfo=timezone.utc),
+        row.id
+    ))
+
+    entries = []
+    my_rank = None
+    my_correct_answers = 0
+    for position, row in enumerate(ranked, start=1):
+        name = (row.first_name or "").strip() or (("@" + row.username.strip()) if row.username else "Membre")
+        badge = ("Champion de la semaine" if position == 1 else
+                 "Vice-champion" if position == 2 else
+                 "Podium" if position == 3 else None)
+        entry = {
+            "rank": position,
+            "name": name,
+            "username": row.username or "",
+            "correct_answers": int(row.correct_answers or 0),
+            "badge": badge,
+            "is_me": row.id == user.id
+        }
+        if row.id == user.id:
+            my_rank = position
+            my_correct_answers = entry["correct_answers"]
+        if position <= 10:
+            entries.append(entry)
+
+    return {
+        "timezone": "Europe/Paris",
+        "period_start": week_start_local.isoformat(),
+        "period_end": next_week_start_local.isoformat(),
+        "leaderboard": entries,
+        "total_players": len(ranked),
+        "my_rank": my_rank,
+        "my_correct_answers": my_correct_answers
+    }
 
 @app.get("/quizzes")
 def quizzes(kind: str = "free", background_tasks: BackgroundTasks = None,
