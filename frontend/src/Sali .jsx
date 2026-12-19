@@ -1,0 +1,1042 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Radar, Wallet, Users, Crown, House, Gamepad2, UserRound, ArrowUpRight,
+  Lock, CheckCircle2, Copy, Clock3, Gift, ChevronRight, Coins,
+  ShieldCheck, Star, RefreshCw, XCircle, Flame
+} from 'lucide-react';
+import './style.css';
+
+const API = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const BOT_USERNAME = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || '';
+const FLAME_REWARDS = [5, 10, 15, 20, 25, 30, 50];
+function App() {
+  const tg = window.Telegram?.WebApp;
+  const init = tg?.initData || '';
+  const demo = !init;
+
+  const [tab, setTab] = useState('home');
+  const [user, setUser] = useState({
+    telegram_id: '—', username: 'Visiteur', first_name: 'Bienvenue',
+    vip: false, vip_until: null, points: 0, balance_eur: '0.00',
+    referral_code: 'CR-DEMO'
+  });
+  const [quizzes, setQuizzes] = useState([]);
+  const [kind, setKind] = useState('free');
+  const [locked, setLocked] = useState(false);
+  const [quizLimit, setQuizLimit] = useState(15);
+  const [quizRemaining, setQuizRemaining] = useState(15);
+  const [quizCompleted, setQuizCompleted] = useState(0);
+  const [nextRenewalAt, setNextRenewalAt] = useState(null);
+  const [clockNow, setClockNow] = useState(Date.now());
+  const [wallet, setWallet] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [answer, setAnswer] = useState(null);
+  const [answerResult, setAnswerResult] = useState(null);
+  const [withdrawalResult, setWithdrawalResult] = useState(null);
+  const [flameStatus, setFlameStatus] = useState(null);
+  const [flameBusy, setFlameBusy] = useState(false);
+  const [flameResult, setFlameResult] = useState(null);
+  const [missionResult, setMissionResult] = useState(null);
+  const [adminNotifications, setAdminNotifications] = useState([]);
+  const [activeAdminNotification, setActiveAdminNotification] = useState(null);
+  const [realActivity, setRealActivity] = useState([]);
+  const [partnerData, setPartnerData] = useState(null);
+  const [partnerMessage, setPartnerMessage] = useState('');
+  const [partnerBusy, setPartnerBusy] = useState(false);
+
+  const [refCode, setRefCode] = useState('');
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawMethod, setWithdrawMethod] = useState('');
+  const [withdrawDestination, setWithdrawDestination] = useState('');
+  const [telegramMissionCompleted, setTelegramMissionCompleted] = useState(false);
+  const [missionBusy, setMissionBusy] = useState(false);
+  const [missionAwaitingReturn, setMissionAwaitingReturn] = useState(false);
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Telegram-Init-Data': init
+  };
+
+  async function api(path, opts = {}) {
+    if (demo) throw new Error('Ouvre cette Mini App depuis Telegram pour connecter ton compte.');
+    let response;
+    try {
+      response = await fetch(API + path, {
+        ...opts,
+        headers: { ...headers, ...(opts.headers || {}) }
+      });
+    } catch {
+      throw new Error('Serveur inaccessible. Vérifie la connexion et réessaie.');
+    }
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error('Réponse invalide du serveur.');
+    }
+    if (!response.ok) throw new Error(data.detail || 'Une erreur est survenue.');
+    return data;
+  }
+
+  async function loadRealActivity() {
+    try {
+      // Cette route est publique : elle ne nécessite pas de données Telegram.
+      const response = await fetch(API + '/activity');
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data)) setRealActivity(data);
+    } catch {
+      // En cas d'indisponibilité, ne jamais remplacer les données par des exemples.
+    }
+  }
+
+  useEffect(() => {
+    loadRealActivity();
+    const interval = window.setInterval(loadRealActivity, 45000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  function formatActivityAmount(value) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return '';
+    return amount.toLocaleString('fr-FR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }) + ' €';
+  }
+
+  function activityPresentation(item) {
+    if (item.event_type === 'flame') {
+      return { icon: '🔥', type: 'flame', text: 'Flamme récupérée · ' + formatActivityAmount(item.amount_eur) };
+    }
+    if (item.event_type === 'withdrawal') {
+      return { icon: '↗', type: 'withdrawal', text: 'Retrait effectué · ' + formatActivityAmount(item.amount_eur) };
+    }
+    return { icon: '💰', type: 'gain', text: (item.label || 'Gain') + ' · ' + formatActivityAmount(item.amount_eur) };
+  }
+
+  function flash(message) {
+    setNotice(message);
+    window.setTimeout(() => setNotice(current => current === message ? '' : current), 1200);
+  }
+
+  async function loadAdminNotifications() {
+    if (demo) return;
+    try {
+      const data = await api('/notifications');
+      const items = Array.isArray(data) ? data : (data.notifications || []);
+      setAdminNotifications(items);
+      setActiveAdminNotification(items[0] || null);
+    } catch (error) {
+      console.warn('Notifications du compte indisponibles :', error.message);
+    }
+  }
+
+  async function dismissAdminNotification() {
+    const item = activeAdminNotification;
+    if (!item) return;
+    try {
+      await api(`/notifications/${encodeURIComponent(item.id)}/read`, { method: 'POST', body: JSON.stringify({}) });
+      const remaining = adminNotifications.filter(notification => String(notification.id) !== String(item.id));
+      setAdminNotifications(remaining);
+      setActiveAdminNotification(remaining[0] || null);
+    } catch (error) {
+      flash(error.message);
+    }
+  }
+
+  async function loadMe() {
+    if (demo) return;
+    try {
+      const data = await api('/me');
+      setUser(data);
+    } catch (error) {
+      flash(error.message);
+    }
+  }
+
+  async function loadQuizzes(requestedKind = kind) {
+    if (demo) return;
+    setKind(requestedKind);
+    setSelected(null);
+    setAnswer(null);
+    try {
+      const data = await api('/quizzes?kind=' + requestedKind);
+      setLocked(!!data.locked);
+      setQuizzes(data.quizzes || []);
+      const limit = Number(data.limit || (requestedKind === 'vip' ? 30 : 15));
+      const completed = Number(data.completed ?? Math.max(0, limit - Number(data.remaining ?? limit)));
+      if (requestedKind === 'free') {
+        setQuizLimit(limit);
+        setQuizCompleted(completed);
+        setQuizRemaining(Number(data.remaining ?? Math.max(0, limit - completed)));
+        setNextRenewalAt(data.next_renewal_at || data.next_reset_at || null);
+      } else {
+        setVipQuizCompleted(completed);
+        setVipQuizRemaining(Number(data.remaining ?? Math.max(0, limit - completed)));
+      }
+    } catch (error) {
+      if (requestedKind === 'free') {
+        setQuizzes([]);
+        setQuizCompleted(0);
+        setQuizRemaining(0);
+        setNextRenewalAt(null);
+      }
+      setLocked(requestedKind === 'vip' && !user.vip);
+      if (!demo) flash(error.message);
+    }
+  }
+
+  const [vipQuizCompleted, setVipQuizCompleted] = useState(0);
+  const [vipQuizRemaining, setVipQuizRemaining] = useState(30);
+
+  async function loadPartnerStatus() {
+    if (demo) return;
+    try {
+      const data = await api('/partners/status');
+      setPartnerData(data);
+    } catch (error) {
+      flash(error.message);
+    }
+  }
+
+  async function applyPartner() {
+    if (partnerBusy) return;
+    setPartnerBusy(true);
+    try {
+      const data = await api('/partners/apply', {
+        method: 'POST',
+        body: JSON.stringify({ message: partnerMessage.trim() })
+      });
+      flash(data.message || 'Candidature envoyée.');
+      setPartnerMessage('');
+      await loadPartnerStatus();
+    } catch (error) {
+      flash(error.message);
+      await loadPartnerStatus();
+    } finally {
+      setPartnerBusy(false);
+    }
+  }
+
+  async function loadWallet() {
+    if (demo) return;
+    try {
+      const data = await api('/wallet');
+      setWallet(data);
+    } catch (error) {
+      flash(error.message);
+    }
+  }
+
+  async function loadFlameStatus() {
+    if (demo) return;
+    try {
+      const data = await api('/missions/flames/status');
+      setFlameStatus(data);
+    } catch (error) {
+      console.warn('Statut des flammes indisponible :', error.message);
+    }
+  }
+
+  async function claimFlame() {
+    if (flameBusy || !flameStatus?.eligible || flameStatus?.claimed_today || demo) return;
+    setFlameBusy(true);
+    try {
+      const data = await api('/missions/flames/claim', {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      setFlameResult({
+        day: Number(data.flame_day),
+        reward: Number(data.reward_eur),
+        message: data.message || `Flamme ${data.flame_day}/7 récupérée !`
+      });
+      await Promise.all([loadFlameStatus(), refreshAccount()]);
+    } catch (error) {
+      flash(error.message);
+      await loadFlameStatus();
+    } finally {
+      setFlameBusy(false);
+    }
+  }
+
+  async function refreshAccount() {
+    await Promise.all([loadMe(), loadWallet()]);
+  }
+
+  useEffect(() => {
+    tg?.ready();
+    tg?.expand();
+    if (!demo) {
+      loadMe();
+      loadWallet();
+      loadAdminNotifications();
+      loadQuizzes('free');
+      loadTelegramMissionStatus();
+      loadFlameStatus();
+      loadPartnerStatus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'home') {
+      loadQuizzes('free');
+      loadFlameStatus();
+    }
+    if (tab === 'quiz') loadQuizzes('free');
+    if (tab === 'vip') loadQuizzes('vip');
+    if (tab === 'wallet') loadWallet();
+    if (tab === 'referral' || tab === 'profile') refreshAccount();
+    if (tab === 'partner') loadPartnerStatus();
+  }, [tab]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!nextRenewalAt || demo) return undefined;
+    const target = new Date(nextRenewalAt).getTime();
+    if (!Number.isFinite(target)) return undefined;
+    let refreshed = false;
+    const timer = window.setInterval(() => {
+      if (!refreshed && Date.now() >= target) {
+        refreshed = true;
+        loadQuizzes('free');
+        loadFlameStatus();
+        if (tab === 'vip') loadQuizzes('vip');
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [nextRenewalAt, tab, demo]);
+
+  useEffect(() => {
+    if (!answerResult) return undefined;
+    const timer = window.setTimeout(() => {
+      setAnswerResult(null);
+      setSelected(null);
+      setAnswer(null);
+      loadQuizzes(kind);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [answerResult]);
+
+  useEffect(() => {
+    if (!flameResult) return undefined;
+    const timer = window.setTimeout(() => setFlameResult(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [flameResult]);
+
+  useEffect(() => {
+    if (!missionResult) return undefined;
+    const timer = window.setTimeout(() => setMissionResult(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [missionResult]);
+
+  async function submitAnswer() {
+    if (!selected || answer === null || busy || answerResult) return;
+    setBusy(true);
+    try {
+      const data = await api('/quizzes/' + selected.id + '/answer', {
+        method: 'POST',
+        body: JSON.stringify({ option_index: answer })
+      });
+      const reward = Number(data.reward_eur || 0);
+      const convertedPoints = Number(data.converted_points || 0);
+      const conversionEur = Number(data.conversion_eur || 0);
+      setAnswerResult({
+        correct: !!data.correct,
+        reward,
+        points: data.correct ? 1 : 0,
+        convertedPoints,
+        conversionEur,
+        quizTitle: selected.title || 'Quiz'
+      });
+      if (kind === 'free') {
+        const completed = Number(data.completed ?? quizCompleted + 1);
+        setQuizCompleted(completed);
+        setQuizRemaining(Number(data.remaining ?? Math.max(0, quizRemaining - 1)));
+        if (completed >= 15) await loadFlameStatus();
+      } else {
+        setVipQuizCompleted(Number(data.completed ?? vipQuizCompleted + 1));
+        setVipQuizRemaining(Number(data.remaining ?? Math.max(0, vipQuizRemaining - 1)));
+      }
+      await Promise.all([loadMe(), loadWallet()]);
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function subscribeVip() {
+    setBusy(true);
+    try {
+      const data = await api('/vip/create-invoice', {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      if (tg?.openInvoice) {
+        tg.openInvoice(data.invoice_url, async status => {
+          if (status === 'paid') {
+            flash('Paiement confirmé. Actualisation de ton accès VIP…');
+            await refreshAccount();
+            await loadQuizzes('vip');
+            setTab('vip');
+          } else if (status === 'failed') {
+            flash('Le paiement a échoué. Tu peux réessayer.');
+          } else if (status === 'cancelled') {
+            flash('Paiement annulé.');
+          }
+        });
+      } else {
+        window.location.href = data.invoice_url;
+      }
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyReferral() {
+    if (!refCode.trim()) {
+      flash('Saisis un code de parrainage.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api('/referrals/apply', {
+        method: 'POST',
+        body: JSON.stringify({ code: refCode.trim().toUpperCase() })
+      });
+      flash(data.message || 'Code de parrainage enregistré.');
+      setRefCode('');
+      await refreshAccount();
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadTelegramMissionStatus() {
+    if (demo) return;
+    try {
+      const data = await api('/missions/telegram/status');
+      setTelegramMissionCompleted(!!data.completed);
+    } catch (error) {
+      // La mission reste affichée même si son statut n'est pas encore disponible.
+    }
+  }
+
+  async function verifyTelegramMission() {
+    if (missionBusy || telegramMissionCompleted) return;
+    setMissionBusy(true);
+    try {
+      const data = await api('/missions/telegram/claim', {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      if (data.completed || data.success) {
+        setTelegramMissionCompleted(true);
+        setMissionResult({ reward: Number(data.reward_eur ?? data.reward ?? 200) });
+        await refreshAccount();
+      } else {
+        flash(data.message || 'Abonne-toi au canal Telegram puis réessaie.');
+      }
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      setMissionBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!missionAwaitingReturn) return;
+    const checkAfterReturn = () => {
+      if (document.visibilityState === 'visible') {
+        setMissionAwaitingReturn(false);
+        verifyTelegramMission();
+      }
+    };
+    document.addEventListener('visibilitychange', checkAfterReturn);
+    window.addEventListener('focus', checkAfterReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', checkAfterReturn);
+      window.removeEventListener('focus', checkAfterReturn);
+    };
+  }, [missionAwaitingReturn]);
+
+  async function requestWithdrawal() {
+    const amount = Number(withdrawAmount);
+    if (!Number.isFinite(amount) || amount < 2000) {
+      setWithdrawalResult({
+        type: 'error',
+        title: 'MONTANT INSUFFISANT',
+        message: 'Le montant minimum pour effectuer un retrait est de 2 000 €.'
+      });
+      return;
+    }
+    if (!['IBAN', 'PayPal'].includes(withdrawMethod) || !withdrawDestination.trim()) {
+      setWithdrawalResult({
+        type: 'error',
+        title: 'INFORMATIONS MANQUANTES',
+        message: 'Choisis IBAN ou PayPal et renseigne les coordonnées correspondantes.'
+      });
+      return;
+    }
+    if (withdrawMethod === 'PayPal' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(withdrawDestination.trim())) {
+      setWithdrawalResult({
+        type: 'error',
+        title: 'ADRESSE PAYPAL INVALIDE',
+        message: 'L’adresse e-mail PayPal saisie semble incorrecte. Vérifie-la puis réessaie.'
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api('/withdrawals', {
+        method: 'POST',
+        body: JSON.stringify({
+          amount_eur: withdrawAmount,
+          method: withdrawMethod.trim(),
+          destination: withdrawDestination.trim()
+        })
+      });
+      setWithdrawalResult({
+        type: 'success',
+        title: 'DEMANDE ENVOYÉE',
+        message: data.message || 'Ta demande de retrait a bien été prise en compte.'
+      });
+      setWithdrawAmount('');
+      setWithdrawMethod('');
+      setWithdrawDestination('');
+      await refreshAccount();
+    } catch (error) {
+      const detail = String(error.message || 'Une erreur est survenue.');
+      const normalized = detail.toLowerCase();
+      let title = 'RETRAIT IMPOSSIBLE';
+      let message = detail;
+      if (normalized.includes('iban') || normalized.includes('rib')) {
+        title = 'IBAN INVALIDE';
+        message = 'Le RIB ou IBAN saisi est incorrect. Vérifie les coordonnées bancaires puis réessaie.';
+      } else if (normalized.includes('paypal') || normalized.includes('email') || normalized.includes('e-mail')) {
+        title = 'ADRESSE PAYPAL INVALIDE';
+        message = 'L’adresse e-mail PayPal saisie est incorrecte. Vérifie-la puis réessaie.';
+      } else if (normalized.includes('2000') || normalized.includes('minimum')) {
+        title = 'MONTANT INSUFFISANT';
+        message = 'Le montant minimum pour effectuer un retrait est de 2 000 €.';
+      }
+      setWithdrawalResult({ type: 'error', title, message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!withdrawalResult) return undefined;
+    const timer = window.setTimeout(() => setWithdrawalResult(null), 1400);
+    return () => window.clearTimeout(timer);
+  }, [withdrawalResult]);
+
+  function copyReferralCode() {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(user.referral_code)
+        .then(() => flash('Code copié !'))
+        .catch(() => flash('Copie impossible : ' + user.referral_code));
+    } else {
+      flash('Ton code : ' + user.referral_code);
+    }
+  }
+
+  function shareReferral() {
+    if (!BOT_USERNAME) {
+      copyReferralCode();
+      flash('Code copié. Le lien du bot sera disponible après configuration.');
+      return;
+    }
+    const url = 'https://t.me/' + BOT_USERNAME + '?start=' + encodeURIComponent(user.referral_code);
+    const shareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(url);
+    if (tg?.openTelegramLink) tg.openTelegramLink(shareUrl);
+    else window.open(shareUrl, '_blank', 'noopener,noreferrer');
+  }
+
+  const displayName = user.username ? '@' + user.username : (user.first_name || 'Utilisateur');
+  const partnerApproved = partnerData?.partner_status === 'approved' || user.partner_status === 'approved';
+  const accountBadges = [partnerApproved && 'PARTENAIRE', user.vip && 'VIP'];
+  if (!partnerApproved && !user.vip) accountBadges.push('GRATUIT');
+  const progress = quizLimit ? Math.min(100, (quizCompleted / quizLimit) * 100) : 0;
+  const pointValue = Number(wallet?.point_value_eur ?? '0.33');
+  const pointsPerConversion = Number(wallet?.points_per_conversion ?? 100);
+  const conversionReward = Number(wallet?.conversion_reward_eur ?? 10);
+  const withdrawalsEnabled = !!wallet?.withdrawals_enabled;
+  const renewalTimestamp = nextRenewalAt ? new Date(nextRenewalAt).getTime() : NaN;
+  const secondsUntilRenewal = Number.isFinite(renewalTimestamp)
+    ? Math.max(0, Math.floor((renewalTimestamp - clockNow) / 1000)) : null;
+  const countdownText = secondsUntilRenewal === null
+    ? 'En attente de synchronisation'
+    : `${String(Math.floor(secondsUntilRenewal / 3600)).padStart(2, '0')}:${String(Math.floor((secondsUntilRenewal % 3600) / 60)).padStart(2, '0')}:${String(secondsUntilRenewal % 60).padStart(2, '0')}`;
+  const nextRenewalText = nextRenewalAt
+    ? new Date(nextRenewalAt).toLocaleString('fr-FR', {
+        timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short'
+      })
+    : 'minuit, heure de Paris';
+
+  const resultPanelStyle = answerResult?.correct
+    ? {
+        background: 'linear-gradient(135deg, #123f31, #0d2b24)',
+        border: '2px solid #42d69a',
+        color: '#eafff5'
+      }
+    : {
+        background: 'linear-gradient(135deg, #4a1d2a, #2b111b)',
+        border: '2px solid #f16b7c',
+        color: '#fff0f2'
+      };
+
+  const flameDay = Number(flameStatus?.next_flame_day || 1);
+  const flameReward = Number(flameStatus?.next_reward_eur ?? FLAME_REWARDS[flameDay - 1]);
+  const flameEligible = !!flameStatus?.eligible;
+  const flameClaimedToday = !!flameStatus?.claimed_today;
+
+  return (
+    <div className="app">
+      <header>
+        <div className="brand">
+          <div className="logo"><Radar size={25} /></div>
+          <div><b> CACHE <em>RADAR</em></b><small>TON ESPACE QUIZ & RÉCOMPENSES</small></div>
+        </div>
+        <div className="online"><i /> EN LIGNE</div>
+      </header>
+
+      {notice && <div className="toast" role="status" onClick={() => setNotice('')}>{notice}</div>}
+      {activeAdminNotification && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10010, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: '#000b' }}>
+          <section role="alertdialog" aria-modal="true" aria-live="assertive" style={{ width: '100%', maxWidth: 420, padding: '25px 22px', borderRadius: 20, background: 'linear-gradient(135deg, #123f31, #0d2b24)', border: '2px solid #42d69a', color: '#eafff5', boxShadow: '0 16px 48px #0009', animation: 'cacheRadarResultPop 180ms ease-out' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+              <CheckCircle2 size={34} strokeWidth={2.5} />
+              <strong style={{ fontSize: 19, lineHeight: 1.2 }}>MISE À JOUR DE TON COMPTE</strong>
+            </div>
+            <p style={{ margin: '0 0 12px', fontSize: 15, lineHeight: 1.5 }}>{activeAdminNotification.note || activeAdminNotification.message || 'Une opération a été effectuée sur ton compte.'}</p>
+            {activeAdminNotification.euro_delta !== undefined && Number(activeAdminNotification.euro_delta) !== 0 && (
+              <p style={{ margin: '7px 0', fontWeight: 800, fontSize: 17 }}>{Number(activeAdminNotification.euro_delta) > 0 ? '+' : ''}{Number(activeAdminNotification.euro_delta).toFixed(2).replace('.', ',')} €</p>
+            )}
+            {activeAdminNotification.points_delta !== undefined && Number(activeAdminNotification.points_delta) !== 0 && (
+              <p style={{ margin: '7px 0', fontWeight: 800, fontSize: 17 }}>{Number(activeAdminNotification.points_delta) > 0 ? '+' : ''}{Number(activeAdminNotification.points_delta)} points</p>
+            )}
+            <button className="primary" style={{ width: '100%', marginTop: 16 }} onClick={dismissAdminNotification}>J’ai compris</button>
+          </section>
+        </div>
+      )}
+      {withdrawalResult && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10001, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: '#0009' }}>
+          <section role="alert" aria-live="assertive" style={{
+            display: 'flex', alignItems: 'center', gap: 15, width: '100%', maxWidth: 420,
+            padding: '26px 22px', borderRadius: 20,
+            background: withdrawalResult.type === 'success' ? 'linear-gradient(135deg, #123f31, #0d2b24)' : 'linear-gradient(135deg, #4a1d2a, #2b111b)',
+            border: withdrawalResult.type === 'success' ? '2px solid #42d69a' : '2px solid #f16b7c',
+            color: withdrawalResult.type === 'success' ? '#eafff5' : '#fff0f2',
+            boxShadow: '0 16px 48px #0009', textAlign: 'left', animation: 'cacheRadarResultPop 180ms ease-out'
+          }}>
+            {withdrawalResult.type === 'success' ? <CheckCircle2 size={46} strokeWidth={2.5} /> : <XCircle size={46} strokeWidth={2.5} />}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <strong style={{ display: 'block', fontSize: 20, fontWeight: 800, lineHeight: 1.2, marginBottom: 7 }}>{withdrawalResult.title}</strong>
+              <span style={{ display: 'block', fontSize: 14, lineHeight: 1.45 }}>{withdrawalResult.message}</span>
+            </div>
+          </section>
+        </div>
+      )}
+      {answerResult && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: '#0009', pointerEvents: 'auto' }}>
+          <section role="alert" aria-live="assertive" style={{
+            ...resultPanelStyle, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            gap: 15, width: '100%', maxWidth: 420, padding: '26px 22px',
+            borderRadius: 20, boxShadow: '0 16px 48px #0009', textAlign: 'left',
+            animation: 'cacheRadarResultPop 180ms ease-out'
+          }}>
+            {answerResult.correct ? <CheckCircle2 size={46} strokeWidth={2.5} /> : <XCircle size={46} strokeWidth={2.5} />}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <strong style={{ display: 'block', fontSize: 21, fontWeight: 800, lineHeight: 1.2, marginBottom: 7 }}>
+                {answerResult.correct ? 'BRAVO ! BONNE RÉPONSE' : 'MAUVAISE RÉPONSE'}
+              </strong>
+              <span style={{ display: 'block', fontSize: 14, lineHeight: 1.45 }}>
+                {answerResult.correct
+                  ? `+${answerResult.points} point${answerResult.points > 1 ? 's' : ''} et +${answerResult.reward.toFixed(2).replace('.', ',')} € ajoutés !`
+                  : '0 point · 0 € de récompense.'}
+              </span>
+              {answerResult.convertedPoints > 0 && (
+                <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 12, background: 'rgba(66,214,154,.14)', border: '1px solid rgba(66,214,154,.55)' }}>
+                  <strong style={{ display: 'block', fontSize: 15 }}>Conversion automatique !</strong>
+                  <span style={{ display: 'block', fontSize: 14, lineHeight: 1.4 }}>
+                    {answerResult.convertedPoints} points convertis · +{answerResult.conversionEur.toFixed(2).replace('.', ',')} € ajoutés à ton portefeuille.
+                  </span>
+                </div>
+              )}
+            </div>
+          </section>
+          <style>{`@keyframes cacheRadarResultPop { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: scale(1); } }`}</style>
+        </div>
+      )}
+      {missionResult && (
+        <div role="status" aria-live="polite" style={{ position: 'fixed', inset: 0, zIndex: 10003, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: '#0009', pointerEvents: 'none' }}>
+          <section style={{ display: 'flex', alignItems: 'center', gap: 15, width: '100%', maxWidth: 420, padding: '24px 22px', borderRadius: 20, background: 'linear-gradient(135deg, #123f31, #0d2b24)', border: '2px solid #42d69a', color: '#eafff5', boxShadow: '0 16px 48px #0009', animation: 'cacheRadarResultPop 180ms ease-out' }}>
+            <CheckCircle2 size={46} strokeWidth={2.5} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <strong style={{ display: 'block', fontSize: 20, fontWeight: 800, lineHeight: 1.2, marginBottom: 7 }}>MISSION VALIDÉE !</strong>
+              <span style={{ display: 'block', fontSize: 15, lineHeight: 1.45 }}>+{missionResult.reward.toFixed(2).replace('.', ',')} € ajoutés à ton portefeuille.</span>
+            </div>
+          </section>
+        </div>
+      )}
+      {flameResult && (
+        <div role="status" aria-live="polite" style={{ position: 'fixed', inset: 0, zIndex: 10002, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: '#0009', pointerEvents: 'none' }}>
+          <section style={{ width: '100%', maxWidth: 420, padding: '24px 22px', borderRadius: 20, background: 'linear-gradient(135deg, #482313, #25150f)', border: '2px solid #ff9a42', color: '#fff3e8', textAlign: 'center', boxShadow: '0 16px 48px #0009', animation: 'cacheRadarResultPop 180ms ease-out' }}>
+            <Flame size={42} fill="#ff8a32" color="#ffb15e" />
+            <strong style={{ display: 'block', fontSize: 20, margin: '8px 0' }}>FLAMME {flameResult.day}/7 RÉCUPÉRÉE !</strong>
+            <span>+{flameResult.reward.toFixed(2).replace('.', ',')} € ajoutés à ton portefeuille.</span>
+          </section>
+        </div>
+      )}
+      {demo && <div className="demo">APERÇU — ouvre depuis Telegram pour connecter ton vrai compte</div>}
+
+      {tab === 'home' && <>
+        <section className="welcome">
+          <div className="eyebrow">TABLEAU DE BORD</div>
+          <h1>Salut, {user.first_name || 'toi'} <span>✦</span></h1>
+          <p>Prêt à relever les défis du jour ?</p>
+        </section>
+        {realActivity.length > 0 && <section className="activity-ticker" aria-label="Activité réelle Cache Radar">
+          <span className="activity-ticker-label">EN DIRECT</span>
+          <div className="activity-ticker-window">
+            <div className="activity-ticker-track">
+              {realActivity.map((item, index) => {
+                const display = activityPresentation(item);
+                return <span className={'activity-ticker-item ' + display.type} key={(item.created_at || 'event') + '-' + index}>
+                  <span aria-hidden="true">{display.icon}</span>
+                  <b>{item.username || 'Un membre'}</b>
+                  <strong>{display.text}</strong>
+                  <i>•</i>
+                </span>;
+              })}
+              {realActivity.length > 1 && realActivity.map((item, index) => {
+                const display = activityPresentation(item);
+                return <span className={'activity-ticker-item ' + display.type} key={'repeat-' + (item.created_at || 'event') + '-' + index} aria-hidden="true">
+                  <span>{display.icon}</span>
+                  <b>{item.username || 'Un membre'}</b>
+                  <strong>{display.text}</strong>
+                  <i>•</i>
+                </span>;
+              })}
+            </div>
+          </div>
+        </section>}
+        <style>{`
+          .activity-ticker {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+            margin: 10px 0 14px;
+            padding: 9px 10px;
+            overflow: hidden;
+            border: 1px solid rgba(255, 255, 255, .10);
+            border-radius: 11px;
+            background: rgba(255, 255, 255, .045);
+          }
+          .activity-ticker-label, .activity-ticker-disclaimer {
+            flex: 0 0 auto;
+            font-size: 8px;
+            line-height: 1;
+            font-weight: 900;
+            letter-spacing: .07em;
+            color: #ffb16e;
+          }
+          .activity-ticker-disclaimer { color: rgba(255,255,255,.48); }
+          .activity-ticker-window { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+          .activity-ticker-track {
+            display: flex;
+            align-items: center;
+            width: max-content;
+            animation: cacheRadarTickerScroll 42s linear infinite;
+          }
+          .activity-ticker:hover .activity-ticker-track { animation-play-state: paused; }
+          .activity-ticker-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding-right: 13px;
+            white-space: nowrap;
+            font-size: 10px;
+            color: rgba(255,255,255,.78);
+          }
+          .activity-ticker-item b { font-weight: 700; color: rgba(255,255,255,.92); }
+          .activity-ticker-item strong { font-size: 10px; font-weight: 800; }
+          .activity-ticker-item.gain strong { color: #70dfa8; }
+          .activity-ticker-item.flame strong { color: #ffad65; }
+          .activity-ticker-item.withdrawal strong { color: #f0a0a8; }
+          .activity-ticker-item i { margin-left: 5px; font-style: normal; opacity: .35; }
+          @keyframes cacheRadarTickerScroll {
+            from { transform: translateX(0); }
+            to { transform: translateX(-50%); }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .activity-ticker-track { animation: none; }
+          }
+        `}</style>
+        <div className="balance-grid">
+          <div className="balance-card">
+            <span>Solde comptabilisé</span>
+            <strong>{Number(user.balance_eur || 0).toFixed(2).replace('.', ',')} €</strong>
+            <small><Wallet size={13} /> Portefeuille · retrait dès 2 000 €</small>
+          </div>
+          <div className="balance-card points">
+            <span>Mes points</span>
+            <strong>{user.points} <small>pts</small></strong>
+            <small><Coins size={13} /> Bonne réponse = 1 point + {pointValue.toFixed(2).replace('.', ',')} €</small>
+          </div>
+        </div>
+        <div style={{ marginTop: 12, padding: '13px 15px', borderRadius: 14, background: 'rgba(66,214,154,.09)', border: '1px solid rgba(66,214,154,.3)' }}>
+          <b style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>Conversion automatique des points</b>
+          <small style={{ display: 'block', lineHeight: 1.5, opacity: .9 }}>
+            Dès que tu atteins {pointsPerConversion} points, ils sont convertis automatiquement en {conversionReward.toFixed(2).replace('.', ',')} € et ajoutés à ton portefeuille. Les points restants sont conservés.
+          </small>
+        </div>
+        <div className="user-strip">
+          <div className="avatar">{(user.first_name || 'C').slice(0, 1).toUpperCase()}</div>
+          <div className="user-info"><b>{displayName}</b><small>ID Telegram : {user.telegram_id}</small><small style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:4}}>{accountBadges.filter(Boolean).map(badge => <strong key={badge} style={{fontSize:9,padding:'3px 6px',borderRadius:6,background:badge==='PARTENAIRE'?'rgba(66,214,154,.18)':badge==='VIP'?'rgba(255,190,75,.18)':'rgba(255,255,255,.1)',color:badge==='PARTENAIRE'?'#70dfa8':badge==='VIP'?'#ffd27a':'#ddd'}}>{badge}</strong>)}</small></div>
+          <ShieldCheck size={18} className="verified" />
+        </div>
+        <section className="section-head">
+          <div><span className="eyebrow">À TOI DE JOUER</span><h2>Les quiz du jour</h2></div>
+          <span className="reset"><RefreshCw size={13} /> MINUIT</span>
+        </section>
+        <div className="daily-card home-daily-card">
+          <div><b>Progression des quiz gratuits</b><small>{quizCompleted} / {quizLimit} quiz utilisés · {quizRemaining} restants</small></div>
+          <div className="progress wide"><i style={{ width: progress + '%' }} /></div>
+          <small>Renouvellement à {nextRenewalText} (heure de Paris).</small>
+          <strong className="quiz-countdown">{countdownText}</strong>
+        </div>
+
+        <div className="quiz-tile" onClick={() => setTab('quiz')}>
+          <div className="tile-icon"><Gamepad2 /></div>
+          <div className="tile-text">
+            <b>Quiz gratuits</b><small>15 questions renouvelées chaque jour à minuit (heure de Paris)</small>
+            <span className="progress"><i style={{ width: progress + '%' }} /></span>
+          </div>
+          <ChevronRight />
+        </div>
+        <div className="vip-tile" onClick={() => setTab('vip')}>
+          <div className="crown"><Crown size={24} /></div>
+          <div className="tile-text">
+            <b>Espace VIP</b><small>30 quiz supplémentaires, renouvelés chaque jour à minuit</small>
+            <span className="vip-cta">{user.vip ? 'Accéder au VIP' : 'Découvrir le VIP'} <ArrowUpRight size={14} /></span>
+          </div>
+          <Lock size={18} />
+        </div>
+        <div className="mission-card">
+          <div className="mission-heading">
+            <div className="mission-gift"><Gift size={26} /></div>
+            <div className="mission-copy">
+              <b>Mission spéciale</b><strong>Abonnement Telegram</strong>
+              <small>Rejoins notre canal officiel pour recevoir ta récompense.</small>
+            </div>
+            <strong className="mission-reward">200 €</strong>
+          </div>
+          <button className="primary mission-join" disabled={missionBusy || telegramMissionCompleted || demo} onClick={() => {
+            setMissionAwaitingReturn(true);
+            const url = 'https://t.me/cashradarfr';
+            if (tg?.openTelegramLink) tg.openTelegramLink(url);
+            else window.open(url, '_blank', 'noopener,noreferrer');
+          }}>
+            {telegramMissionCompleted ? 'Mission validée ✓' : missionBusy ? 'Vérification…' : 'Rejoindre et recevoir 200 €'}
+            {!telegramMissionCompleted && <ArrowUpRight size={17} />}
+          </button>
+          <small className="mission-footnote">
+            {telegramMissionCompleted ? 'Ton abonnement a été confirmé et la récompense créditée.' : 'La vérification se lance automatiquement à ton retour dans l’application.'}
+          </small>
+          {demo && <small className="mission-footnote">Ouvre l’application depuis Telegram pour valider la mission.</small>}
+        </div>
+        <p className="fineprint">Une bonne réponse rapporte 1 point et {pointValue.toFixed(2).replace('.', ',')} €. Une mauvaise réponse est comptée dans les 15 quiz quotidiens, sans point ni récompense. Le compteur se renouvelle à minuit, heure de Paris.</p>
+        <section className="flame-rewards-card" style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 16, padding: 18, border: '1px solid #f08a3c', background: 'linear-gradient(135deg, rgba(91,45,19,.48), rgba(38,25,19,.92))', borderRadius: 18, overflow: 'hidden' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+            <div style={{ width: 48, height: 48, flex: '0 0 48px', borderRadius: 15, display: 'grid', placeItems: 'center', background: 'rgba(255,137,53,.16)', color: '#ff9b4a' }}><Flame size={29} fill="#ff8a32" /></div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <b style={{ display: 'block', fontSize: 17 }}>Flammes quotidiennes</b>
+              <small style={{ display: 'block', opacity: .8 }}>Termine tes 15 quiz gratuits pour récupérer ta récompense du jour.</small>
+            </div>
+            <strong style={{ color: '#ffad65', whiteSpace: 'nowrap' }}>{flameReward.toFixed(2).replace('.', ',')} €</strong>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6, width: '100%', boxSizing: 'border-box', margin: '12px 0 15px' }}>
+            {FLAME_REWARDS.map((reward, index) => {
+              const day = index + 1;
+              const done = flameClaimedToday ? day <= Number(flameStatus?.claimed_day || 0) : day < flameDay;
+              const current = !flameClaimedToday && day === flameDay;
+              return <div key={day} style={{ minWidth: 0, padding: '9px 1px', boxSizing: 'border-box', textAlign: 'center', borderRadius: 10, background: done ? 'rgba(255,145,65,.2)' : current ? 'rgba(255,145,65,.12)' : 'rgba(255,255,255,.045)', border: current ? '1px solid #ff9b4a' : '1px solid rgba(255,255,255,.08)', opacity: done || current ? 1 : .58 }}>
+                <Flame size={17} color={done || current ? '#ff9b4a' : 'currentColor'} fill={done ? '#ff9b4a' : 'none'} />
+                <b style={{ display: 'block', fontSize: 10, marginTop: 3 }}>J{day}</b>
+                <small style={{ display: 'block', fontSize: 9, whiteSpace: 'nowrap' }}>{reward} €</small>
+                {done && <CheckCircle2 size={11} color="#7be0ad" />}
+              </div>;
+            })}
+          </div>
+          {flameClaimedToday ? (
+            <div style={{ textAlign: 'center', padding: '10px 4px', color: '#8fe0b1', fontWeight: 700 }}><CheckCircle2 size={18} style={{ verticalAlign: 'middle', marginRight: 6 }} />Flamme du jour déjà récupérée. Reviens demain !</div>
+          ) : <>
+            <button className="primary" style={{ width: '100%', background: flameEligible ? 'linear-gradient(135deg, #f08a3c, #c95d22)' : undefined, borderColor: flameEligible ? '#ffb16e' : undefined }} disabled={!flameEligible || flameBusy || demo || !flameStatus} onClick={claimFlame}>
+              <Flame size={17} />{flameBusy ? 'Récupération…' : flameEligible ? `Récupérer ma flamme · ${flameReward.toFixed(2).replace('.', ',')} €` : demo ? 'Disponible depuis Telegram' : 'Termine les 15 quiz pour débloquer'}
+            </button>
+            <small style={{ display: 'block', textAlign: 'center', marginTop: 9, opacity: .75 }}>
+              {flameStatus ? `${flameStatus.completed_free_quizzes || 0}/15 quiz terminés aujourd’hui · progression conservée si tu manques un jour.` : 'Chargement de ta progression…'}
+            </small>
+          </>}
+        </section>
+      </>}
+
+      {(tab === 'quiz' || tab === 'vip') && <>
+        <div className="page-title">
+          <span className="eyebrow">{tab === 'vip' ? 'ESPACE PRIVILÈGE' : 'DÉFIS QUOTIDIENS'}</span>
+          <h1>{tab === 'vip' ? 'Quiz VIP' : 'Quiz gratuits'}</h1>
+          <p>{tab === 'vip' ? '30 quiz supplémentaires, renouvelés chaque jour à minuit (heure de Paris).' : '15 quiz accessibles à tous, renouvelés chaque jour à minuit (heure de Paris).'}</p>
+        </div>
+        <div className="switch">
+          <button className={kind === 'free' ? 'active' : ''} onClick={() => { setAnswerResult(null); loadQuizzes('free'); }}>Gratuits · 15</button>
+          <button className={kind === 'vip' ? 'active' : ''} onClick={() => { setAnswerResult(null); loadQuizzes('vip'); }}>VIP · 30</button>
+        </div>
+        {locked ? <div className="locked">
+          <div className="lock-big"><Crown size={34} /></div>
+          <h2>Un univers réservé</h2>
+          <p>Rejoins notre espace VIP pour débloquer 30 quiz supplémentaires, renouvelés chaque jour à minuit (heure de Paris).</p>
+          <button className="gold-btn" disabled={busy} onClick={subscribeVip}><Crown size={17} /> {busy ? 'Préparation…' : 'S’abonner au VIP · 1 500 ⭐ / 30 jours'}</button>
+          <small>Ton accès VIP sera activé après confirmation du paiement par Telegram.</small>
+        </div> : selected ? <div className="question-card">
+          <div className="q-meta">{selected.title} <span>Bonne réponse : +1 point et récompense · Mauvaise réponse : 0</span></div>
+          <h2>{selected.question}</h2>
+          {selected.options.map((option, index) => <button key={index} className={'option ' + (answer === index ? 'chosen' : '')} disabled={!!answerResult || busy} onClick={() => setAnswer(index)}>{option}<span>{String.fromCharCode(65 + index)}</span></button>)}
+          {!answerResult && <button className="primary" disabled={answer === null || busy} onClick={submitAnswer}>{busy ? 'Validation…' : 'Valider ma réponse'}</button>}
+        </div> : <>
+          <div className="daily-card">
+            <div><b>{kind === 'vip' ? 'Défis VIP du jour' : 'Progression du jour'}</b><small>{kind === 'vip' ? `${vipQuizCompleted} / 30 quiz répondus · ${vipQuizRemaining} restants` : `${quizCompleted} / ${quizLimit} quiz répondus · ${quizRemaining} restants`}</small></div>
+            <Clock3 />
+            <div className="progress wide"><i style={{ width: (kind === 'vip' ? (vipQuizCompleted / 30) * 100 : progress) + '%' }} /></div>
+            <small>Prochain renouvellement : {nextRenewalText} (Paris).</small>
+            <strong className="quiz-countdown">{countdownText}</strong>
+          </div>
+          <div className="quiz-list">
+            {quizzes.map(quiz => <button key={quiz.id} className="quiz-row" disabled={quiz.done} onClick={() => { setAnswerResult(null); setSelected(quiz); setAnswer(null); }}>
+              <div className="q-badge"><Star size={18} /></div><div><b>{quiz.title}</b><small>{quiz.question}</small></div>
+              {quiz.done ? <CheckCircle2 className="done" /> : <ChevronRight />}
+            </button>)}
+          </div>
+          {!quizzes.length && <p className="empty">{demo ? 'Connecte-toi via Telegram pour charger les quiz.' : 'Tu as terminé les quiz disponibles pour aujourd’hui. De nouvelles questions seront proposées à minuit (heure de Paris).'}</p>}
+        </>}
+      </>}
+
+      {tab === 'wallet' && <>
+        <div className="page-title"><span className="eyebrow">TES RÉCOMPENSES</span><h1>Mon wallet</h1><p>Consulte ton solde comptabilisé et tes opérations.</p></div>
+        <div className="wallet-hero">
+          <span>Solde comptabilisé</span>
+          <strong>{Number(wallet?.balance_eur ?? user.balance_eur ?? 0).toFixed(2).replace('.', ',')} €</strong>
+          <div><span>{wallet?.points ?? user.points} points</span><span>Seuil : 2 000,00 €</span></div>
+        </div>
+        <div style={{ marginTop: 12, marginBottom: 14, padding: '14px 15px', borderRadius: 14, background: 'rgba(66,214,154,.09)', border: '1px solid rgba(66,214,154,.3)' }}>
+          <b style={{ display: 'block', fontSize: 13, marginBottom: 5 }}>Conversion automatique des points</b>
+          <small style={{ display: 'block', lineHeight: 1.5, opacity: .9 }}>
+            Chaque tranche de {pointsPerConversion} points est automatiquement convertie en {conversionReward.toFixed(2).replace('.', ',')} € et créditée dans ton portefeuille. Les points restants sont conservés.
+          </small>
+        </div>
+        <div className="notice-box">
+          <Lock size={17} />
+          <div><b>Retrait à partir de 2 000 €</b><small>{withdrawalsEnabled ? 'Tu peux envoyer une demande. Le paiement est effectué manuellement après vérification.' : 'Les demandes de retrait ne sont pas encore activées. Ton solde reste comptabilisé.'}</small></div>
+        </div>
+        {withdrawalsEnabled && <div className="apply-card">
+          <b>Demander un retrait</b>
+          <input type="number" min="2000" step="0.01" value={withdrawAmount} onChange={event => setWithdrawAmount(event.target.value)} placeholder="Montant en euros (minimum 2 000 €)" />
+          <select value={withdrawMethod} onChange={event => { setWithdrawMethod(event.target.value); setWithdrawDestination(''); }}>
+            <option value="">Choisir un moyen de paiement</option><option value="IBAN">Virement bancaire (IBAN)</option><option value="PayPal">PayPal</option>
+          </select>
+          <input value={withdrawDestination} onChange={event => setWithdrawDestination(event.target.value)} placeholder={withdrawMethod === 'IBAN' ? 'Saisis ton IBAN' : withdrawMethod === 'PayPal' ? 'Adresse e-mail PayPal' : 'Coordonnées de paiement'} type={withdrawMethod === 'PayPal' ? 'email' : 'text'} autoComplete={withdrawMethod === 'IBAN' ? 'off' : 'email'} />
+          <button className="primary" disabled={busy} onClick={requestWithdrawal}>{busy ? 'Envoi…' : 'Envoyer la demande'}</button>
+        </div>}
+        <h3 className="subhead">Historique des opérations</h3>
+        {wallet?.ledger?.length ? wallet.ledger.map((entry, index) => <div className="history" key={index}>
+          <span><b>{entry.note || entry.kind}</b><small>{entry.date ? new Date(entry.date).toLocaleDateString('fr-FR') : 'Date indisponible'}</small></span>
+          <strong>{Number(entry.amount_eur) >= 0 ? '+' : ''}{Number(entry.amount_eur).toFixed(2).replace('.', ',')} €</strong>
+        </div>) : <div className="empty">Aucune opération enregistrée.</div>}
+        {wallet?.withdrawals?.length > 0 && <>
+          <h3 className="subhead">Suivi des demandes de retrait</h3>
+          {wallet.withdrawals.map((item, index) => <div className="history" key={item.id || index}>
+            <span><b>Demande · {item.status || 'En attente'}</b><small>{item.date ? new Date(item.date).toLocaleDateString('fr-FR') : 'Date indisponible'}</small></span>
+            <strong>{Number(item.amount_eur || 0).toFixed(2).replace('.', ',')} €</strong>
+          </div>)}
+        </>}
+      </>}
+
+      {tab === 'referral' && <>
+        <div className="page-title"><span className="eyebrow">GRANDIS TON ÉQUIPE</span><h1>Parrainage</h1><p>Invite tes amis avec ton code personnel.</p></div>
+        <div className="ref-hero"><Gift size={34} /><h2>Les récompenses de parrainage</h2><p>Le programme prévoit un bonus de 50 € pour le filleul et le parrain, ainsi qu'une commission de 10 % sur les gains éligibles, selon les conditions du programme.</p></div>
+        <div className="code-card"><small>TON CODE PERSONNEL</small><strong>{user.referral_code}</strong><button onClick={copyReferralCode}><Copy size={16} /> Copier le code</button></div>
+        <div className="apply-card"><b>Tu as un code de parrain ?</b><input value={refCode} onChange={event => setRefCode(event.target.value.toUpperCase())} placeholder="Ex. CR12AB34" /><button className="primary" disabled={busy} onClick={applyReferral}>{busy ? 'Validation…' : 'Valider le code'}</button></div>
+        <button className="share" onClick={shareReferral}>Inviter sur Telegram <ArrowUpRight size={17} /></button>
+        <p className="fineprint">Les bonus et commissions applicables sont enregistrés dans le portefeuille lorsqu'ils sont accordés par le serveur.</p>
+      </>}
+
+      {tab === 'partner' && <>
+        <div className="page-title"><span className="eyebrow">PROGRAMME PARTENAIRE</span><h1>Devenir partenaire</h1><p>Développe ton réseau et suis tes récompenses.</p></div>
+        <div className="ref-hero"><ShieldCheck size={34} /><h2>Le programme partenaire</h2><p>Après acceptation de ta candidature, tu reçois un lien personnel. Tu gagnes 100 € par nouvel inscrit, ton filleul reçoit 50 €, et tu touches 50 % de ses récompenses éligibles.</p></div>
+        {partnerData?.partner_status === 'approved' ? <>
+          <div className="code-card"><small>STATUT DU COMPTE</small><strong style={{color:'#70dfa8'}}>PARTENAIRE ✓</strong><small>Ton compte partenaire est activé.</small></div>
+          <div className="code-card"><small>TON LIEN PARTENAIRE</small><strong style={{fontSize:14,overflowWrap:'anywhere'}}>{partnerData.referral_link || (BOT_USERNAME ? `https://t.me/${BOT_USERNAME}?start=${partnerData.referral_code}` : partnerData.referral_code)}</strong><button onClick={() => { const link = partnerData.referral_link || `https://t.me/${BOT_USERNAME}?start=${partnerData.referral_code}`; navigator.clipboard?.writeText(link).then(() => flash('Lien partenaire copié !')).catch(() => flash(link)); }}> <Copy size={16}/> Copier le lien</button></div>
+          <button className="share" onClick={() => { const link = partnerData.referral_link || `https://t.me/${BOT_USERNAME}?start=${partnerData.referral_code}`; const share = 'https://t.me/share/url?url=' + encodeURIComponent(link); if (tg?.openTelegramLink) tg.openTelegramLink(share); else window.open(share,'_blank','noopener,noreferrer'); }}>Partager mon lien <ArrowUpRight size={17}/></button>
+          <div className="settings-row"><span>Filleuls inscrits</span><b>{partnerData.referrals_count ?? 0}</b></div>
+          <div className="settings-row"><span>Commissions cumulées</span><b>{Number(partnerData.commission_total_eur || 0).toFixed(2).replace('.', ',')} €</b></div>
+          <div className="settings-row"><span>Commission partenaire</span><b>{Number(partnerData.commission_rate || 0.5) * 100} %</b></div>
+          <div className="settings-row"><span>Bonus par nouvel inscrit</span><b>{Number(partnerData.referrer_bonus_eur || 100).toFixed(2).replace('.', ',')} €</b></div>
+        </> : <div className="apply-card">
+          <b>{partnerData?.application?.status === 'pending' ? 'Candidature en attente' : partnerData?.application?.status === 'rejected' ? 'Candidature refusée' : 'Déposer ma candidature'}</b>
+          {partnerData?.application?.status === 'pending' ? <p className="fineprint">Ta demande a bien été transmise. L’équipe administrative doit encore l’examiner.</p> : <>
+            {partnerData?.application?.status === 'rejected' && <p className="fineprint">{partnerData.application.admin_note || 'Tu peux envoyer une nouvelle candidature.'}</p>}
+            <textarea value={partnerMessage} onChange={event => setPartnerMessage(event.target.value)} maxLength={1000} placeholder="Présente-toi et explique comment tu souhaites promouvoir Cache Radar…" rows={4} />
+            <button className="primary" disabled={partnerBusy || demo} onClick={applyPartner}>{partnerBusy ? 'Envoi…' : 'Envoyer ma candidature'}</button>
+          </>}
+          {demo && <small>Ouvre l’application depuis Telegram pour envoyer ta candidature.</small>}
+        </div>}
+        <p className="fineprint">Ton statut VIP reste indépendant : tu peux être à la fois PARTENAIRE et VIP.</p>
+      </>}
+
+      {tab === 'profile' && <>
+        <div className="page-title"><span className="eyebrow">TON COMPTE</span><h1>Mon profil</h1><p>Ton identité Telegram et tes paramètres.</p></div>
+        <div className="profile-card"><div className="avatar big">{(user.first_name || 'C').slice(0, 1).toUpperCase()}</div><h2>{displayName}</h2><div style={{display:'flex',justifyContent:'center',gap:7,flexWrap:'wrap',margin:'8px 0'}}>{accountBadges.filter(Boolean).map(badge => <strong key={badge} style={{fontSize:10,padding:'5px 8px',borderRadius:7,background:badge==='PARTENAIRE'?'rgba(66,214,154,.18)':badge==='VIP'?'rgba(255,190,75,.18)':'rgba(255,255,255,.1)',color:badge==='PARTENAIRE'?'#70dfa8':badge==='VIP'?'#ffd27a':'#ddd'}}>{badge}</strong>)}</div><small>Identifiant Telegram</small><strong>{user.telegram_id}</strong></div>
+        <div className="settings-row"><span>Statut VIP</span><b className={user.vip ? 'active-text' : ''}>{user.vip ? 'Actif' : 'Non activé'}</b></div>
+        <div className="settings-row"><span>Fin de l'accès VIP</span><b>{user.vip_until ? new Date(user.vip_until).toLocaleDateString('fr-FR') : '—'}</b></div>
+        <div className="settings-row"><span>Code de parrainage</span><b>{user.referral_code}</b></div>
+        <div className="settings-row"><span>Points cumulés</span><b>{user.points}</b></div>
+        <div className="settings-row"><span>Valeur par bonne réponse</span><b>{pointValue.toFixed(2).replace('.', ',')} €</b></div>
+        <div className="settings-row"><span>Conversion automatique</span><b>{pointsPerConversion} pts = {conversionReward.toFixed(2).replace('.', ',')} €</b></div>
+        <div className="settings-row"><span>Version</span><b>Cache Radar 0.5</b></div>
+        <div className="notice-box"><ShieldCheck size={18} /><small>Ton identifiant Telegram est récupéré automatiquement par Telegram lors de l'ouverture de l'application. Ne partage jamais tes données de connexion.</small></div>
+        {String(user.telegram_id) === '1825884250' && <button className="primary" onClick={() => { window.location.href = '/admin.html'; }}>Ouvrir le panneau administrateur <ShieldCheck size={17} /></button>}
+      </>}
+
+      <nav className="bottom-nav">
+        {[
+          ['home', House, 'Accueil'], ['quiz', Gamepad2, 'Quiz'],
+          ['vip', Crown, 'VIP'], ['referral', Users, 'Amis'],
+          ['partner', ShieldCheck, 'Partenaire'], ['wallet', Wallet, 'Wallet'], ['profile', UserRound, 'Profil']
+        ].map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}>
+          <Icon size={19} /><small>{label}</small>
+        </button>)}
+      </nav>
+      <footer> CACHE <em>RADAR</em> <span>•</span> Joue avec responsabilité</footer>
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')).render(<App />);
