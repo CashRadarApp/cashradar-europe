@@ -720,6 +720,76 @@ def partner_status(session: Session = Depends(db), user: User = Depends(current_
         "evolution": evolution,
     }
 
+@app.get("/referrals/dashboard")
+def referrals_dashboard(session: Session = Depends(db), user: User = Depends(current_user)):
+    """Tableau de bord des invitations entre amis, distinct des commissions partenaires."""
+    referral_users = (session.query(User)
+                      .filter(User.referred_by == user.id)
+                      .order_by(User.created_at.desc(), User.id.desc())
+                      .all())
+    bonus_rows = (session.query(Ledger)
+                  .filter(Ledger.user_id == user.id,
+                          Ledger.kind == "referral_bonus",
+                          Ledger.amount_eur > 0)
+                  .order_by(Ledger.created_at.desc(), Ledger.id.desc())
+                  .all())
+    total_bonus = sum((Decimal(row.amount_eur or 0) for row in bonus_rows), Decimal("0.00"))
+
+    # Evolution sur les six derniers mois calendaires, heure de Paris.
+    local_today = utc_now().astimezone(PARIS_TZ).date()
+    month_cursor = local_today.replace(day=1)
+    month_starts = []
+    for _ in range(6):
+        month_starts.append(month_cursor)
+        month_cursor = (month_cursor - timedelta(days=1)).replace(day=1)
+    month_starts.reverse()
+
+    evolution = []
+    for month_start in month_starts:
+        next_month = (month_start.replace(year=month_start.year + 1, month=1)
+                      if month_start.month == 12
+                      else month_start.replace(month=month_start.month + 1))
+        start_utc = datetime.combine(month_start, datetime.min.time(), tzinfo=PARIS_TZ).astimezone(timezone.utc)
+        end_utc = datetime.combine(next_month, datetime.min.time(), tzinfo=PARIS_TZ).astimezone(timezone.utc)
+        monthly_referrals = sum(
+            1 for referred in referral_users
+            if referred.created_at and start_utc <= as_utc(referred.created_at) < end_utc
+        )
+        monthly_bonus = sum(
+            (Decimal(row.amount_eur or 0) for row in bonus_rows
+             if row.created_at and start_utc <= as_utc(row.created_at) < end_utc),
+            Decimal("0.00")
+        )
+        evolution.append({
+            "month": month_start.strftime("%Y-%m"),
+            "referrals": monthly_referrals,
+            "bonus_eur": str(monthly_bonus.quantize(CENT)),
+        })
+
+    recent_referrals = []
+    for referred in referral_users[:50]:
+        display_name = (referred.first_name or "").strip() or (
+            ("@" + referred.username.lstrip("@")) if referred.username else "Ami"
+        )
+        recent_referrals.append({
+            "name": display_name,
+            "joined_at": as_utc(referred.created_at).isoformat() if referred.created_at else None,
+            "vip": vip_is_active(referred),
+            "partner": getattr(referred, "partner_status", "free") == "approved",
+        })
+
+    return {
+        "referral_code": user.referral_code,
+        "referral_link": f"https://t.me/{BOT_USERNAME}?start={user.referral_code}",
+        "referrals_count": len(referral_users),
+        "referrals": recent_referrals,
+        "bonus_total_eur": str(total_bonus.quantize(CENT)),
+        "referrer_bonus_eur": str(REF_BONUS),
+        "new_member_bonus_eur": str(REF_BONUS),
+        "evolution": evolution,
+    }
+
+
 @app.post("/partners/apply")
 def apply_to_partner_program(payload: PartnerApplicationIn, session: Session = Depends(db), user: User = Depends(current_user)):
     if getattr(user, "partner_status", "free") == "approved":
