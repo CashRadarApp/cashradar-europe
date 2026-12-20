@@ -75,6 +75,17 @@ class User(Base):
     euro_balance = Column(Numeric(12, 2), default=0)
     created_at = Column(DateTime, default=utc_now)
 
+class LoginEvent(Base):
+    __tablename__ = "login_events"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    telegram_auth_date = Column(Integer, nullable=False)
+    connected_at = Column(DateTime, nullable=False, default=utc_now)
+    user_agent = Column(String(300), nullable=False, default="")
+    source = Column(String(30), nullable=False, default="telegram_webapp")
+    __table_args__ = (UniqueConstraint("user_id", "telegram_auth_date", name="uq_login_user_auth_date"),)
+
+
 class Quiz(Base):
     __tablename__ = "quizzes"
     id = Column(Integer, primary_key=True)
@@ -285,7 +296,7 @@ def new_user(tg):
     return User(telegram_id=str(tg["id"]), username=tg.get("username", ""),
                 first_name=tg.get("first_name", ""), referral_code="CR" + secrets.token_hex(4).upper())
 
-def current_user(x_telegram_init_data: str = Header(default=""), session: Session = Depends(db)):
+def current_user(request: Request, x_telegram_init_data: str = Header(default=""), session: Session = Depends(db)):
     if not x_telegram_init_data: raise HTTPException(401, "Ouvre Cache Radar depuis Telegram.")
     tg = verify_init_data(x_telegram_init_data)
     user = session.query(User).filter_by(telegram_id=str(tg["id"])).first()
@@ -299,7 +310,52 @@ def current_user(x_telegram_init_data: str = Header(default=""), session: Sessio
         user.username = tg.get("username", ""); user.first_name = tg.get("first_name", "")
         if not user.referral_code: user.referral_code = "CR" + secrets.token_hex(4).upper()
         session.commit()
+
+    # Enregistre une seule fois chaque session Telegram WebApp (auth_date),
+    # même si le frontend effectue plusieurs appels API pendant cette session.
+    auth_date = int(json.loads(urllib.parse.parse_qs(x_telegram_init_data).get("user", ["{}"])[0]) and
+                    dict(urllib.parse.parse_qsl(x_telegram_init_data, keep_blank_values=True)).get("auth_date", "0"))
+    if auth_date > 0:
+        already_recorded = session.query(LoginEvent.id).filter_by(
+            user_id=user.id, telegram_auth_date=auth_date
+        ).first()
+        if not already_recorded:
+            agent = (request.headers.get("user-agent") or "")[:300]
+            session.add(LoginEvent(
+                user_id=user.id,
+                telegram_auth_date=auth_date,
+                connected_at=datetime.fromtimestamp(auth_date, tz=timezone.utc).replace(tzinfo=None),
+                user_agent=agent,
+                source="telegram_webapp",
+            ))
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
     return user
+
+@app.get("/security/logins")
+def security_login_history(user: User = Depends(current_user), session: Session = Depends(db)):
+    events = (
+        session.query(LoginEvent)
+        .filter_by(user_id=user.id)
+        .order_by(LoginEvent.connected_at.desc(), LoginEvent.id.desc())
+        .limit(30)
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": event.id,
+                "connected_at": event.connected_at.isoformat() + "Z",
+                "device": event.user_agent or "Appareil non identifié",
+                "source": "Telegram",
+            }
+            for event in events
+        ],
+        "note": "Historique des sessions Telegram WebApp observées par Cache Radar. La déconnexion des sessions Telegram se gère depuis Telegram."
+    }
+
 
 def seed(session):
     samples = [
