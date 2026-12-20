@@ -170,6 +170,27 @@ class FlameClaim(Base):
     created_at = Column(DateTime, default=utc_now)
     __table_args__ = (UniqueConstraint("user_id", "day_key", name="uq_flame_user_day"),)
 
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    subject = Column(String(120), nullable=False)
+    category = Column(String(40), nullable=False, default="Autre")
+    status = Column(String(20), nullable=False, default="received", index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, nullable=False)
+
+
+class SupportMessage(Base):
+    __tablename__ = "support_messages"
+    id = Column(Integer, primary_key=True)
+    ticket_id = Column(Integer, ForeignKey("support_tickets.id"), nullable=False, index=True)
+    sender_type = Column(String(10), nullable=False)  # user ou admin
+    message = Column(String(4000), nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
 class PartnerApplication(Base):
     __tablename__ = "partner_applications"
     id = Column(Integer, primary_key=True)
@@ -268,6 +289,23 @@ class AnswerIn(BaseModel):
     option_index: int = Field(ge=0, le=10)
 class ReferralIn(BaseModel):
     code: str
+
+
+class SupportTicketIn(BaseModel):
+    subject: str = Field(min_length=3, max_length=120)
+    category: str = Field(default="Autre", pattern="^(Compte|Quiz|Portefeuille|Retrait|VIP|Parrainage|Autre)$")
+    message: str = Field(min_length=10, max_length=4000)
+
+
+class SupportMessageIn(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+
+
+class AdminSupportReplyIn(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    status: str = Field(default="answered", pattern="^(in_progress|answered|closed)$")
+
+
 class AdminQuizIn(BaseModel):
     title: str = Field(min_length=2, max_length=100)
     question: str = Field(min_length=5, max_length=1000)
@@ -949,6 +987,153 @@ def admin_withdrawal_status(withdrawal_id: int,status: str,session: Session=Depe
             refund=Decimal(w.amount_eur).quantize(CENT); u.euro_balance=(Decimal(u.euro_balance or 0)+refund).quantize(CENT)
             session.add(Ledger(user_id=u.id,amount_eur=refund,kind="withdrawal_refund",note=f"Remboursement du retrait #{w.id} — demande refusée"))
     w.status=status; session.commit(); return {"ok":True,"status":w.status}
+
+
+
+SUPPORT_FAQ = [
+    {"category": "Compte", "question": "Comment accéder à mon compte ?",
+     "answer": "Ouvre Cache Radar depuis le bot Telegram officiel. Ton compte est associé à ton profil Telegram."},
+    {"category": "Quiz", "question": "Quand les quiz sont-ils renouvelés ?",
+     "answer": "Les sélections et limites quotidiennes sont renouvelées à minuit, heure de Paris."},
+    {"category": "Points", "question": "Comment fonctionnent les points ?",
+     "answer": "Chaque bonne réponse rapporte 1 point. Chaque tranche complète de 100 points est automatiquement convertie selon les règles affichées dans l'application."},
+    {"category": "Portefeuille", "question": "Où consulter mes gains ?",
+     "answer": "Consulte l'onglet Portefeuille pour voir ton solde et l'historique des mouvements réellement enregistrés."},
+    {"category": "Retrait", "question": "Puis-je demander un retrait ?",
+     "answer": "Les retraits sont soumis aux conditions et au seuil minimum affichés dans l'application. Ils ne sont disponibles que lorsque les demandes de retrait sont activées."},
+    {"category": "VIP", "question": "Combien de temps dure l'accès VIP ?",
+     "answer": "L'accès VIP acheté dans l'application dure 30 jours, selon les conditions de l'abonnement Telegram Stars."},
+    {"category": "Parrainage", "question": "Où trouver mon lien de parrainage ?",
+     "answer": "Ouvre l'onglet Inviter des amis pour retrouver ton code et ton lien personnel."},
+    {"category": "Support", "question": "Comment suivre une demande ?",
+     "answer": "Dans Profil, ouvre Centre d'aide puis Mes demandes. Tu peux consulter les réponses et l'état de chaque demande."},
+]
+
+
+def support_ticket_payload(ticket, messages=None):
+    data = {
+        "id": ticket.id,
+        "subject": ticket.subject,
+        "category": ticket.category,
+        "status": ticket.status,
+        "created_at": as_utc(ticket.created_at).isoformat() if ticket.created_at else None,
+        "updated_at": as_utc(ticket.updated_at).isoformat() if ticket.updated_at else None,
+    }
+    if messages is not None:
+        data["messages"] = [{
+            "sender": row.sender_type,
+            "message": row.message,
+            "created_at": as_utc(row.created_at).isoformat() if row.created_at else None,
+        } for row in messages]
+    return data
+
+
+@app.get("/support/faq")
+def support_faq():
+    return {"faq": SUPPORT_FAQ}
+
+
+@app.get("/support/tickets")
+def support_tickets(session: Session = Depends(db), user: User = Depends(current_user)):
+    rows = (session.query(SupportTicket)
+            .filter_by(user_id=user.id)
+            .order_by(SupportTicket.updated_at.desc(), SupportTicket.id.desc())
+            .limit(100).all())
+    return {"tickets": [support_ticket_payload(row) for row in rows]}
+
+
+@app.post("/support/tickets")
+def create_support_ticket(payload: SupportTicketIn, session: Session = Depends(db),
+                          user: User = Depends(current_user)):
+    ticket = SupportTicket(user_id=user.id, subject=payload.subject.strip(),
+                           category=payload.category, status="received",
+                           created_at=utc_now(), updated_at=utc_now())
+    session.add(ticket)
+    session.flush()
+    session.add(SupportMessage(ticket_id=ticket.id, sender_type="user",
+                               message=payload.message.strip(), created_at=utc_now()))
+    session.commit()
+    session.refresh(ticket)
+    return {"ok": True, "ticket": support_ticket_payload(ticket)}
+
+
+@app.get("/support/tickets/{ticket_id}")
+def get_support_ticket(ticket_id: int, session: Session = Depends(db),
+                       user: User = Depends(current_user)):
+    ticket = session.query(SupportTicket).filter_by(id=ticket_id, user_id=user.id).first()
+    if not ticket:
+        raise HTTPException(404, "Demande introuvable.")
+    messages = (session.query(SupportMessage).filter_by(ticket_id=ticket.id)
+                .order_by(SupportMessage.created_at.asc(), SupportMessage.id.asc()).all())
+    return {"ticket": support_ticket_payload(ticket, messages)}
+
+
+@app.post("/support/tickets/{ticket_id}/messages")
+def reply_support_ticket(ticket_id: int, payload: SupportMessageIn,
+                         session: Session = Depends(db), user: User = Depends(current_user)):
+    ticket = session.query(SupportTicket).filter_by(id=ticket_id, user_id=user.id).first()
+    if not ticket:
+        raise HTTPException(404, "Demande introuvable.")
+    if ticket.status == "closed":
+        raise HTTPException(409, "Cette demande est clôturée. Crée une nouvelle demande si nécessaire.")
+    message = SupportMessage(ticket_id=ticket.id, sender_type="user",
+                             message=payload.message.strip(), created_at=utc_now())
+    session.add(message)
+    ticket.status = "received"
+    ticket.updated_at = utc_now()
+    session.commit()
+    return {"ok": True, "message": "Message ajouté à ta demande."}
+
+
+@app.get("/admin/support/tickets")
+def admin_support_tickets(status: str = "", session: Session = Depends(db),
+                          x_admin_secret: str = Header(default=""),
+                          x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    query = session.query(SupportTicket)
+    if status:
+        if status not in ("received", "in_progress", "answered", "closed"):
+            raise HTTPException(400, "Statut de demande invalide.")
+        query = query.filter(SupportTicket.status == status)
+    rows = query.order_by(SupportTicket.updated_at.desc(), SupportTicket.id.desc()).limit(500).all()
+    result = []
+    for ticket in rows:
+        account = session.query(User).filter_by(id=ticket.user_id).first()
+        messages = (session.query(SupportMessage).filter_by(ticket_id=ticket.id)
+                    .order_by(SupportMessage.created_at.asc(), SupportMessage.id.asc()).all())
+        item = support_ticket_payload(ticket, messages)
+        item.update({
+            "telegram_id": account.telegram_id if account else "",
+            "username": account.username if account else "",
+            "first_name": account.first_name if account else "",
+        })
+        result.append(item)
+    return result
+
+
+@app.post("/admin/support/tickets/{ticket_id}/reply")
+def admin_reply_support_ticket(ticket_id: int, payload: AdminSupportReplyIn,
+                               session: Session = Depends(db),
+                               x_admin_secret: str = Header(default=""),
+                               x_telegram_init_data: str = Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    ticket = session.query(SupportTicket).filter_by(id=ticket_id).first()
+    if not ticket:
+        raise HTTPException(404, "Demande introuvable.")
+    ticket.status = payload.status
+    ticket.updated_at = utc_now()
+    session.add(SupportMessage(ticket_id=ticket.id, sender_type="admin",
+                               message=payload.message.strip(), created_at=utc_now()))
+    session.add(UserNotification(
+        user_id=ticket.user_id,
+        title="Réponse de l'administration",
+        message=f"Une réponse est disponible pour ta demande « {ticket.subject} ».",
+        euro_delta=Decimal("0.00"),
+        points_delta=0,
+    ))
+    session.commit()
+    return {"ok": True, "status": ticket.status}
+
 
 @app.get("/notifications")
 def get_user_notifications(session: Session=Depends(db), user: User=Depends(current_user)):
