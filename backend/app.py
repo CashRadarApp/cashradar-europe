@@ -122,6 +122,8 @@ class UserNotification(Base):
     message = Column(String(500), nullable=False)
     euro_delta = Column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
     points_delta = Column(Integer, nullable=False, default=0)
+    notification_type = Column(String(30), nullable=False, default="general")
+    related_id = Column(Integer, nullable=True)
     is_read = Column(Boolean, nullable=False, default=False, index=True)
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
@@ -191,6 +193,20 @@ class SupportMessage(Base):
     message = Column(String(4000), nullable=False)
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
+
+class NewsArticle(Base):
+    __tablename__ = "news_articles"
+    id = Column(Integer, primary_key=True)
+    title = Column(String(140), nullable=False)
+    summary = Column(String(300), nullable=False, default="")
+    content = Column(String(6000), nullable=False)
+    category = Column(String(30), nullable=False, default="actualite")
+    is_published = Column(Boolean, nullable=False, default=False, index=True)
+    is_pinned = Column(Boolean, nullable=False, default=False)
+    published_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, nullable=False)
+
 class PartnerApplication(Base):
     __tablename__ = "partner_applications"
     id = Column(Integer, primary_key=True)
@@ -221,6 +237,22 @@ def migrate_partner_schema():
             ))
 
 migrate_partner_schema()
+
+def migrate_news_schema():
+    """Ajoute les champs de notifications liés aux actualités sans toucher aux données existantes."""
+    with engine.begin() as connection:
+        if DATABASE_URL.startswith("sqlite"):
+            columns = {row[1] for row in connection.execute(text("PRAGMA table_info(user_notifications)")).fetchall()}
+        else:
+            columns = {row[0] for row in connection.execute(text(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'user_notifications'"
+            )).fetchall()}
+        if "notification_type" not in columns:
+            connection.execute(text("ALTER TABLE user_notifications ADD COLUMN notification_type VARCHAR(30) NOT NULL DEFAULT 'general'"))
+        if "related_id" not in columns:
+            connection.execute(text("ALTER TABLE user_notifications ADD COLUMN related_id INTEGER"))
+
+migrate_news_schema()
 app = FastAPI(title="Cache Radar API", version="0.8.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -312,6 +344,15 @@ class AdminQuizIn(BaseModel):
     options: list[str] = Field(min_length=2, max_length=6)
     correct_index: int = Field(ge=0, le=5)
     kind: str = Field(pattern="^(free|vip)$")
+
+class NewsArticleIn(BaseModel):
+    title: str = Field(min_length=3, max_length=140)
+    summary: str = Field(default="", max_length=300)
+    content: str = Field(min_length=5, max_length=6000)
+    category: str = Field(default="actualite", pattern="^(actualite|nouveaute|evenement|important)$")
+    is_published: bool = False
+    is_pinned: bool = False
+
 class WithdrawalIn(BaseModel):
     amount_eur: Decimal = Field(ge=Decimal("2000"))
     method: str = Field(pattern="^(IBAN|PayPal|iban|paypal)$")
@@ -1135,6 +1176,98 @@ def admin_reply_support_ticket(ticket_id: int, payload: AdminSupportReplyIn,
     return {"ok": True, "status": ticket.status}
 
 
+@app.get("/news")
+def list_published_news(session: Session=Depends(db), user: User=Depends(current_user)):
+    rows = session.query(NewsArticle).filter_by(is_published=True).order_by(
+        NewsArticle.is_pinned.desc(), NewsArticle.published_at.desc(), NewsArticle.id.desc()
+    ).limit(50).all()
+    return {"articles": [{
+        "id": row.id, "title": row.title, "summary": row.summary,
+        "content": row.content, "category": row.category,
+        "is_pinned": row.is_pinned,
+        "published_at": as_utc(row.published_at or row.created_at).isoformat()
+    } for row in rows]}
+
+@app.get("/news/{article_id}")
+def get_published_news(article_id: int, session: Session=Depends(db), user: User=Depends(current_user)):
+    row = session.query(NewsArticle).filter_by(id=article_id, is_published=True).first()
+    if not row:
+        raise HTTPException(404, "Actualité introuvable.")
+    return {"article": {
+        "id": row.id, "title": row.title, "summary": row.summary,
+        "content": row.content, "category": row.category,
+        "is_pinned": row.is_pinned,
+        "published_at": as_utc(row.published_at or row.created_at).isoformat()
+    }}
+
+@app.get("/admin/news")
+def admin_list_news(session: Session=Depends(db), x_admin_secret: str=Header(default=""),
+                    x_telegram_init_data: str=Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    rows = session.query(NewsArticle).order_by(NewsArticle.created_at.desc()).limit(200).all()
+    return {"articles": [{
+        "id": row.id, "title": row.title, "summary": row.summary, "content": row.content,
+        "category": row.category, "is_published": row.is_published,
+        "is_pinned": row.is_pinned,
+        "published_at": as_utc(row.published_at).isoformat() if row.published_at else None,
+        "created_at": as_utc(row.created_at).isoformat()
+    } for row in rows]}
+
+@app.post("/admin/news")
+def admin_create_news(payload: NewsArticleIn, session: Session=Depends(db),
+                      x_admin_secret: str=Header(default=""),
+                      x_telegram_init_data: str=Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    now = utc_now()
+    article = NewsArticle(title=payload.title.strip(), summary=payload.summary.strip(),
+        content=payload.content.strip(), category=payload.category,
+        is_published=payload.is_published, is_pinned=payload.is_pinned,
+        published_at=now if payload.is_published else None, created_at=now, updated_at=now)
+    session.add(article)
+    session.flush()
+    if article.is_published:
+        for member in session.query(User.id).all():
+            session.add(UserNotification(user_id=member.id, title="Actualité Cache Radar",
+                message=article.title, euro_delta=Decimal("0.00"), points_delta=0,
+                notification_type="news", related_id=article.id))
+    session.commit()
+    return {"ok": True, "article_id": article.id}
+
+@app.put("/admin/news/{article_id}")
+def admin_update_news(article_id: int, payload: NewsArticleIn, session: Session=Depends(db),
+                      x_admin_secret: str=Header(default=""),
+                      x_telegram_init_data: str=Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    article = session.query(NewsArticle).filter_by(id=article_id).first()
+    if not article:
+        raise HTTPException(404, "Actualité introuvable.")
+    was_published = article.is_published
+    article.title, article.summary, article.content = payload.title.strip(), payload.summary.strip(), payload.content.strip()
+    article.category, article.is_pinned = payload.category, payload.is_pinned
+    article.is_published, article.updated_at = payload.is_published, utc_now()
+    if payload.is_published and not article.published_at:
+        article.published_at = utc_now()
+    if payload.is_published and not was_published:
+        for member in session.query(User.id).all():
+            session.add(UserNotification(user_id=member.id, title="Actualité Cache Radar",
+                message=article.title, euro_delta=Decimal("0.00"), points_delta=0,
+                notification_type="news", related_id=article.id))
+    session.commit()
+    return {"ok": True, "article_id": article.id}
+
+@app.delete("/admin/news/{article_id}")
+def admin_delete_news(article_id: int, session: Session=Depends(db),
+                      x_admin_secret: str=Header(default=""),
+                      x_telegram_init_data: str=Header(default="")):
+    require_admin(x_admin_secret, x_telegram_init_data)
+    article = session.query(NewsArticle).filter_by(id=article_id).first()
+    if not article:
+        raise HTTPException(404, "Actualité introuvable.")
+    session.query(UserNotification).filter_by(notification_type="news", related_id=article.id).delete(synchronize_session=False)
+    session.delete(article)
+    session.commit()
+    return {"ok": True}
+
 @app.get("/notifications")
 def get_user_notifications(session: Session=Depends(db), user: User=Depends(current_user)):
     rows = session.query(UserNotification).filter_by(
@@ -1148,6 +1281,8 @@ def get_user_notifications(session: Session=Depends(db), user: User=Depends(curr
                 "message": row.message,
                 "euro_delta": str(row.euro_delta),
                 "points_delta": row.points_delta,
+                "notification_type": row.notification_type,
+                "related_id": row.related_id,
                 "created_at": as_utc(row.created_at).isoformat() if row.created_at else None,
             }
             for row in rows
