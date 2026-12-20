@@ -855,6 +855,100 @@ def partner_status(session: Session = Depends(db), user: User = Depends(current_
         "evolution": evolution,
     }
 
+@app.get("/partners/commissions")
+def partner_commissions_history(
+    limit: int = 20,
+    offset: int = 0,
+    session: Session = Depends(db),
+    user: User = Depends(current_user),
+):
+    """Historique paginé des commissions et bonus réellement crédités au partenaire."""
+    if getattr(user, "partner_status", "free") != "approved":
+        raise HTTPException(403, "Cet historique est réservé aux comptes partenaires approuvés.")
+
+    limit = max(1, min(int(limit), 50))
+    offset = max(0, int(offset))
+
+    base_query = session.query(Ledger).filter(
+        Ledger.user_id == user.id,
+        Ledger.kind.in_(("referral_commission", "referral_bonus")),
+        Ledger.amount_eur > 0,
+    )
+    total_count = base_query.count()
+    rows = (base_query
+            .order_by(Ledger.created_at.desc(), Ledger.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all())
+
+    total_commissions = (session.query(Ledger)
+                         .filter(Ledger.user_id == user.id,
+                                 Ledger.kind == "referral_commission",
+                                 Ledger.amount_eur > 0)
+                         .with_entities(Ledger.amount_eur)
+                         .all())
+    total_bonuses = (session.query(Ledger)
+                     .filter(Ledger.user_id == user.id,
+                             Ledger.kind == "referral_bonus",
+                             Ledger.amount_eur > 0)
+                     .with_entities(Ledger.amount_eur)
+                     .all())
+    commission_total = sum((Decimal(row[0] or 0) for row in total_commissions), Decimal("0.00"))
+    bonus_total = sum((Decimal(row[0] or 0) for row in total_bonuses), Decimal("0.00"))
+
+    # Résout les identifiants Telegram présents dans les notes historiques,
+    # sans exposer ces identifiants bruts dans la réponse API.
+    referred_ids = set()
+    for row in rows:
+        match = re.search(r"filleul\\s+([^\\s]+)", row.note or "", flags=re.IGNORECASE)
+        if match:
+            referred_ids.add(match.group(1))
+    referred_users = {}
+    if referred_ids:
+        found_users = session.query(User).filter(User.telegram_id.in_(list(referred_ids))).all()
+        for referred in found_users:
+            referred_users[str(referred.telegram_id)] = (
+                (referred.first_name or "").strip()
+                or (("@" + referred.username.lstrip("@")) if referred.username else "Membre")
+            )
+
+    items = []
+    for row in rows:
+        note = row.note or ""
+        match = re.search(r"filleul\\s+([^\\s]+)", note, flags=re.IGNORECASE)
+        referred_label = referred_users.get(match.group(1)) if match else None
+        is_commission = row.kind == "referral_commission"
+        if is_commission:
+            label = "Commission partenaire"
+            source = note.split("—", 2)[1].strip() if "—" in note else "Commission"
+        else:
+            label = "Bonus partenaire"
+            source = "Bonus de parrainage"
+
+        items.append({
+            "id": row.id,
+            "type": "commission" if is_commission else "bonus",
+            "label": label,
+            "source": source,
+            "referral_name": referred_label,
+            "amount_eur": str(Decimal(row.amount_eur or 0).quantize(CENT)),
+            "status": "credited",
+            "status_label": "Créditée au portefeuille",
+            "created_at": as_utc(row.created_at).isoformat() if row.created_at else None,
+        })
+
+    return {
+        "items": items,
+        "total_count": total_count,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < total_count,
+        "commission_total_eur": str(commission_total.quantize(CENT)),
+        "bonus_total_eur": str(bonus_total.quantize(CENT)),
+        "total_eur": str((commission_total + bonus_total).quantize(CENT)),
+    }
+
+
 @app.get("/referrals/dashboard")
 def referrals_dashboard(session: Session = Depends(db), user: User = Depends(current_user)):
     """Tableau de bord des invitations entre amis, distinct des commissions partenaires."""
