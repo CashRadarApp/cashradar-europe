@@ -1504,6 +1504,17 @@ COSMETIC_CATALOG = [
     {"id": "banner_royal_gold", "name": "Empire Doré", "description": "Bannière noire et or réservée aux VIP.", "category": "banniere", "slot": "banner", "price_eur": "14.99", "rarity": "legendaire", "vip_only": True, "visual": "gold"},
     {"id": "effect_electricite", "name": "Électricité", "description": "Halo électrique autour de l'avatar.", "category": "effet", "slot": "effect", "price_eur": "6.99", "rarity": "rare", "vip_only": False, "visual": "electric"},
     {"id": "effect_holographique", "name": "Holographique", "description": "Reflets holographiques exclusifs VIP.", "category": "effet", "slot": "effect", "price_eur": "11.99", "rarity": "legendaire", "vip_only": True, "visual": "holo"},
+    # Récompenses de niveaux : visibles dans l'inventaire après réclamation, jamais vendues en boutique.
+    {"id": "level5_frame_bronze", "name": "Cadre Bronze", "description": "Récompense du niveau 5.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "level_bronze", "reward_only": True},
+    {"id": "level10_banner_france", "name": "Bannière France", "description": "Récompense du niveau 10.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "level_france", "reward_only": True},
+    {"id": "level15_frame_diamond", "name": "Cadre Diamant", "description": "Récompense du niveau 15.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "epique", "vip_only": False, "visual": "level_diamond", "reward_only": True},
+    {"id": "level20_effect_fire", "name": "Effet Flammes", "description": "Récompense du niveau 20.", "category": "effet", "slot": "effect", "price_eur": "0.00", "rarity": "epique", "vip_only": False, "visual": "level_fire", "reward_only": True},
+    {"id": "level25_title_elite", "name": "Titre Élite", "description": "Récompense du niveau 25.", "category": "titre", "slot": "title", "price_eur": "0.00", "rarity": "epique", "vip_only": False, "visual": "level_elite", "reward_only": True},
+    {"id": "level30_banner_prestige", "name": "Bannière Prestige", "description": "Récompense du niveau 30.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "legendaire", "vip_only": False, "visual": "level_prestige", "reward_only": True},
+    {"id": "level35_banner_galaxy", "name": "Bannière Galaxie", "description": "Récompense du niveau 35.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "legendaire", "vip_only": False, "visual": "level_galaxy", "reward_only": True},
+    {"id": "level40_frame_wolf", "name": "Cadre Loup Royal", "description": "Récompense du niveau 40.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "legendaire", "vip_only": False, "visual": "level_wolf", "reward_only": True},
+    {"id": "level45_effect_holo", "name": "Effet Holographique", "description": "Récompense du niveau 45.", "category": "effet", "slot": "effect", "price_eur": "0.00", "rarity": "legendaire", "vip_only": False, "visual": "level_holo", "reward_only": True},
+    {"id": "level50_trophy_legend", "name": "Trophée Légende", "description": "Récompense du niveau 50.", "category": "trophee", "slot": "trophy", "price_eur": "0.00", "rarity": "legendaire", "vip_only": False, "visual": "level_legend", "reward_only": True},
 ]
 COSMETIC_BY_ID = {item["id"]: item for item in COSMETIC_CATALOG}
 
@@ -1523,7 +1534,7 @@ def cosmetics_shop(session: Session = Depends(db), user: User = Depends(current_
         "items": [
             cosmetic_item_payload(item, item["id"] in owned_ids, owned_ids.get(item["id"], False))
             for item in COSMETIC_CATALOG
-            if not item["vip_only"] or is_vip
+            if not item.get("reward_only", False) and (not item["vip_only"] or is_vip)
         ],
         "balance_eur": str(Decimal(user.euro_balance or 0).quantize(CENT)),
         "vip": is_vip,
@@ -1549,6 +1560,8 @@ def purchase_cosmetic(payload: CosmeticPurchaseIn, session: Session = Depends(db
     item = COSMETIC_BY_ID.get(payload.item_id)
     if not item:
         raise HTTPException(404, "Cet objet cosmétique n'existe pas.")
+    if item.get("reward_only", False):
+        raise HTTPException(403, "Cette récompense se débloque uniquement avec la progression des niveaux.")
     if item["vip_only"] and not vip_is_active(user):
         raise HTTPException(403, "Cet objet est réservé aux membres VIP.")
     if session.query(CosmeticOwnership.id).filter_by(user_id=user.id, item_id=item["id"]).first():
@@ -1609,6 +1622,98 @@ def equip_cosmetic(payload: CosmeticEquipIn, session: Session = Depends(db),
         owned.equipped = False
     session.commit()
     return {"ok": True, "item_id": item["id"], "equipped": bool(owned.equipped)}
+
+
+# Progression : 10 bonnes réponses cumulées = 1 niveau.
+# On compte les tentatives correctes historiques, pas le solde de points qui peut être converti.
+LEVEL_XP_PER_LEVEL = 10
+LEVEL_MILESTONE_REWARDS = {
+    5: "level5_frame_bronze",
+    10: "level10_banner_france",
+    15: "level15_frame_diamond",
+    20: "level20_effect_fire",
+    25: "level25_title_elite",
+    30: "level30_banner_prestige",
+    35: "level35_banner_galaxy",
+    40: "level40_frame_wolf",
+    45: "level45_effect_holo",
+    50: "level50_trophy_legend",
+}
+
+
+def level_progress_payload(session: Session, user: User):
+    xp_total = int(
+        session.query(func.count(Attempt.id))
+        .filter(Attempt.user_id == user.id, Attempt.correct.is_(True))
+        .scalar() or 0
+    )
+    level = max(1, (xp_total // LEVEL_XP_PER_LEVEL) + 1)
+    xp_in_level = xp_total % LEVEL_XP_PER_LEVEL
+    claimed_ids = {
+        row.item_id for row in session.query(CosmeticOwnership)
+        .filter(CosmeticOwnership.user_id == user.id,
+                CosmeticOwnership.item_id.in_(list(LEVEL_MILESTONE_REWARDS.values())))
+        .all()
+    }
+    milestones = []
+    for milestone, item_id in LEVEL_MILESTONE_REWARDS.items():
+        item = COSMETIC_BY_ID[item_id]
+        milestones.append({
+            "level": milestone,
+            "item": cosmetic_item_payload(item, item_id in claimed_ids, False),
+            "status": "claimed" if item_id in claimed_ids else ("available" if level >= milestone else "locked"),
+        })
+    return {
+        "xp_total": xp_total,
+        "level": level,
+        "xp_in_level": xp_in_level,
+        "xp_per_level": LEVEL_XP_PER_LEVEL,
+        "xp_to_next_level": LEVEL_XP_PER_LEVEL - xp_in_level,
+        "next_level": level + 1,
+        "next_milestone": next((m for m in LEVEL_MILESTONE_REWARDS if m > level), None),
+        "milestones": milestones,
+    }
+
+
+@app.get("/levels/progress")
+def levels_progress(session: Session = Depends(db), user: User = Depends(current_user)):
+    return level_progress_payload(session, user)
+
+
+@app.post("/levels/rewards/{level}/claim")
+def claim_level_reward(level: int, session: Session = Depends(db),
+                       user: User = Depends(current_user)):
+    item_id = LEVEL_MILESTONE_REWARDS.get(level)
+    if not item_id:
+        raise HTTPException(404, "Aucune récompense n'est prévue à ce niveau.")
+    progress = level_progress_payload(session, user)
+    if int(progress["level"]) < level:
+        raise HTTPException(403, "Ce cadeau n'est pas encore débloqué.")
+    existing = session.query(CosmeticOwnership).filter_by(
+        user_id=user.id, item_id=item_id
+    ).first()
+    if existing:
+        return {"ok": True, "already_claimed": True, "item": cosmetic_item_payload(COSMETIC_BY_ID[item_id], True, existing.equipped)}
+    item = COSMETIC_BY_ID[item_id]
+    session.add(CosmeticOwnership(
+        user_id=user.id, item_id=item_id, slot=item["slot"], equipped=False
+    ))
+    session.add(UserNotification(
+        user_id=user.id,
+        title="🎁 Nouveau cadeau de niveau !",
+        message=f"Tu as débloqué {item['name']} au niveau {level}. Retrouve-le dans ton inventaire.",
+        notification_type="level_reward",
+    ))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        existing = session.query(CosmeticOwnership).filter_by(
+            user_id=user.id, item_id=item_id
+        ).first()
+        if not existing:
+            raise HTTPException(409, "La récompense n'a pas pu être attribuée. Réessaie.")
+    return {"ok": True, "already_claimed": False, "item": cosmetic_item_payload(item, True, False)}
 
 
 @app.get("/activity")
