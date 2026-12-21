@@ -1571,7 +1571,9 @@ def christmas_wheel_status(session: Session = Depends(db), user: User = Depends(
     draw = session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=today.isoformat()).first()
     return {"active":True,"available":draw is None or draw.status!="claimed",
             "day":today.isoformat(),"draw":christmas_wheel_payload(draw),
-            "start_date":CHRISTMAS_WHEEL_START.isoformat(),"end_date":CHRISTMAS_WHEEL_END.isoformat()}
+            "start_date":CHRISTMAS_WHEEL_START.isoformat(),"end_date":CHRISTMAS_WHEEL_END.isoformat(),
+            "prizes":[{"id":p["id"],"name":p["name"],"type":p["type"],"value":p["value"],
+                       "emoji":p["emoji"],"rarity":p["rarity"]} for p in CHRISTMAS_WHEEL_PRIZES]}
 
 @app.post("/events/christmas-wheel/spin")
 def christmas_wheel_spin(session: Session = Depends(db), user: User = Depends(current_user)):
@@ -1581,7 +1583,9 @@ def christmas_wheel_spin(session: Session = Depends(db), user: User = Depends(cu
     day_key=today.isoformat()
     existing=session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=day_key).first()
     if existing:
-        return {"ok":True,"draw":christmas_wheel_payload(existing),"already_spun":True}
+        return {"ok":True,"draw":christmas_wheel_payload(existing),"already_spun":True,
+                "prizes":[{"id":p["id"],"name":p["name"],"type":p["type"],"value":p["value"],
+                           "emoji":p["emoji"],"rarity":p["rarity"]} for p in CHRISTMAS_WHEEL_PRIZES]}
     prize=random.choices(CHRISTMAS_WHEEL_PRIZES,weights=[p["weight"] for p in CHRISTMAS_WHEEL_PRIZES],k=1)[0]
     draw=ChristmasWheelDraw(user_id=user.id,day_key=day_key,prize_id=prize["id"],prize_name=prize["name"],
                            prize_type=prize["type"],prize_value=prize["value"],status="pending")
@@ -1593,7 +1597,9 @@ def christmas_wheel_spin(session: Session = Depends(db), user: User = Depends(cu
         draw=session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=day_key).first()
         if not draw: raise HTTPException(409,"Le tirage n'a pas pu être enregistré. Réessaie.")
         return {"ok":True,"draw":christmas_wheel_payload(draw),"already_spun":True}
-    return {"ok":True,"draw":christmas_wheel_payload(draw),"already_spun":False}
+    return {"ok":True,"draw":christmas_wheel_payload(draw),"already_spun":False,
+            "prizes":[{"id":p["id"],"name":p["name"],"type":p["type"],"value":p["value"],
+                       "emoji":p["emoji"],"rarity":p["rarity"]} for p in CHRISTMAS_WHEEL_PRIZES]}
 
 @app.post("/events/christmas-wheel/claim")
 def christmas_wheel_claim(session: Session = Depends(db), user: User = Depends(current_user)):
@@ -1605,13 +1611,29 @@ def christmas_wheel_claim(session: Session = Depends(db), user: User = Depends(c
     prize=CHRISTMAS_WHEEL_PRIZE_BY_ID.get(draw.prize_id)
     if not prize: raise HTTPException(500,"Cette récompense n'est plus disponible.")
     if prize["type"]=="points":
-        updated=session.query(User).filter_by(id=user.id).update(
-            {User.points:User.points+int(prize["value"])},synchronize_session=False)
-        if updated!=1:
+        # Même règle que les quiz : chaque tranche complète de 100 points
+        # est convertie en 10 € ; le reliquat reste dans le solde de points.
+        locked_user = session.query(User).filter_by(id=user.id).with_for_update().first()
+        if not locked_user:
             session.rollback()
             raise HTTPException(404,"Compte introuvable.")
-        session.add(PointsLedger(user_id=user.id,points_delta=int(prize["value"]),
+        awarded_points = int(prize["value"])
+        locked_user.points = int(locked_user.points or 0) + awarded_points
+        session.add(PointsLedger(user_id=locked_user.id,points_delta=awarded_points,
             kind="christmas_wheel",note=f"Cadeau roue de Noël du {day_key}"))
+
+        conversion_count = int(locked_user.points or 0) // POINTS_PER_CONVERSION
+        if conversion_count:
+            converted_points = conversion_count * POINTS_PER_CONVERSION
+            conversion_eur = (POINTS_CONVERSION_REWARD * conversion_count).quantize(CENT)
+            locked_user.points = int(locked_user.points or 0) - converted_points
+            locked_user.euro_balance = (Decimal(locked_user.euro_balance or 0) + conversion_eur).quantize(CENT)
+            conversion_note = f"Conversion automatique de {converted_points} points en {conversion_eur:.2f} €"
+            session.add(PointsLedger(user_id=locked_user.id,points_delta=-converted_points,
+                kind="points_conversion",note=conversion_note))
+            session.add(Ledger(user_id=locked_user.id,amount_eur=conversion_eur,
+                kind="points_conversion",note=conversion_note))
+            credit_partner_commission(session, locked_user, conversion_eur, "conversion de points")
     else:
         item=COSMETIC_BY_ID.get(prize["id"])
         if not item: raise HTTPException(500,"Objet cadeau introuvable.")
@@ -2109,40 +2131,4 @@ def admin_partner_applications(session: Session = Depends(db), x_admin_secret: s
     return result
 
 @app.post("/admin/partner-applications/{application_id}/decision")
-def admin_decide_partner_application(application_id: int, payload: PartnerDecisionIn,
-                                     session: Session = Depends(db), x_admin_secret: str = Header(default=""),
-                                     x_telegram_init_data: str = Header(default="")):
-    require_admin(x_admin_secret, x_telegram_init_data)
-    application = session.query(PartnerApplication).filter_by(id=application_id).first()
-    if not application:
-        raise HTTPException(404, "Candidature partenaire introuvable.")
-    account = session.query(User).filter_by(id=application.user_id).with_for_update().first()
-    if not account:
-        raise HTTPException(404, "Utilisateur introuvable.")
-    application.status = payload.status
-    application.admin_note = payload.admin_note.strip()
-    application.reviewed_at = utc_now()
-    account.partner_status = "approved" if payload.status == "approved" else "free"
-    session.commit()
-    return {"ok": True, "status": application.status, "partner_status": account.partner_status,
-            "referral_code": account.referral_code if account.partner_status == "approved" else None}
-
-@app.post("/admin/users/{telegram_id}/partner")
-def admin_set_partner(telegram_id: str, enabled: bool, session: Session = Depends(db),
-                      x_admin_secret: str = Header(default=""), x_telegram_init_data: str = Header(default="")):
-    require_admin(x_admin_secret, x_telegram_init_data)
-    account = session.query(User).filter_by(telegram_id=telegram_id).first()
-    if not account:
-        raise HTTPException(404, "Utilisateur introuvable.")
-    account.partner_status = "approved" if enabled else "free"
-    session.commit()
-    return {"ok": True, "telegram_id": telegram_id, "partner_status": account.partner_status}
-
-@app.post("/admin/users/{telegram_id}/vip")
-def set_vip(telegram_id: str,enabled: bool,days: int=30,session: Session=Depends(db),x_admin_secret: str=Header(default=""),x_telegram_init_data: str=Header(default="")):
-    require_admin(x_admin_secret,x_telegram_init_data)
-    u=session.query(User).filter_by(telegram_id=telegram_id).first()
-    if not u: raise HTTPException(404,"Utilisateur introuvable.")
-    u.vip=enabled; u.vip_until=(utc_now()+timedelta(days=max(1,min(days,3650)))) if enabled else None
-    session.commit()
-    return {"ok":True,"telegram_id":telegram_id,"vip":profile(u)["vip"],"vip_until":as_utc(u.vip_until).isoformat() if u.vip_until else None}
+def admin_decide_partner_application(application_id: int, payload: PartnerDecision
