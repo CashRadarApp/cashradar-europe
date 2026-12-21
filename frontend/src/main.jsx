@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Radar, Wallet, Users, Crown, House, Gamepad2, UserRound, ArrowUpRight,
@@ -151,6 +151,8 @@ function App() {
   const [levelProgressLoading, setLevelProgressLoading] = useState(false);
   const [levelProgressError, setLevelProgressError] = useState('');
   const [levelRewardBusy, setLevelRewardBusy] = useState(null);
+  const [levelRewardNotice, setLevelRewardNotice] = useState(null);
+  const previousProfileLevel = useRef(null);
 
   const [refCode, setRefCode] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
@@ -229,6 +231,7 @@ function App() {
     try {
       const result = await api(`/levels/rewards/${encodeURIComponent(level)}/claim`, { method: 'POST' });
       await Promise.all([loadLevelProgress(), loadCosmeticShop()]);
+      setLevelRewardNotice(null);
       setCosmeticShopCategory('inventory');
       setCosmeticShopMessage(result.already_claimed ? 'Ce cadeau est déjà dans ton inventaire.' : `${result.item?.name || 'Cadeau'} ajouté à ton inventaire !`);
       setProfileEditorOpen(true);
@@ -976,6 +979,28 @@ function App() {
   const levelProgressPercent = Math.min(100, (levelXpInLevel / levelXpPerLevel) * 100);
   const levelMilestones = Array.isArray(levelProgressData?.milestones) ? levelProgressData.milestones : [];
   const nextLevelGift = levelMilestones.find(item => item.status === 'available') || levelMilestones.find(item => Number(item.level) > profileLevel);
+  useEffect(() => {
+    if (!levelProgressData) return;
+    const currentLevel = Math.max(1, Number(levelProgressData.level ?? 1));
+    let previousLevel = previousProfileLevel.current;
+    if (previousLevel === null) {
+      try {
+        const storedLevel = Number(window.localStorage.getItem('cr_profile_level_seen'));
+        previousLevel = storedLevel > 0 ? storedLevel : null;
+      } catch { /* stockage local indisponible */ }
+    }
+    if (previousLevel !== null && currentLevel > previousLevel) {
+      const unlockedReward = (Array.isArray(levelProgressData.milestones) ? levelProgressData.milestones : []).find(item => item.status === 'available');
+      if (unlockedReward) setLevelRewardNotice(unlockedReward);
+    }
+    previousProfileLevel.current = currentLevel;
+    try { window.localStorage.setItem('cr_profile_level_seen', String(currentLevel)); } catch { /* stockage local indisponible */ }
+  }, [levelProgressData]);
+  useEffect(() => {
+    if (!levelRewardNotice) return undefined;
+    const timeout = window.setTimeout(() => setLevelRewardNotice(null), 8000);
+    return () => window.clearTimeout(timeout);
+  }, [levelRewardNotice]);
   const partnerApproved = partnerData?.partner_status === 'approved' || user.partner_status === 'approved';
   const accountBadges = [partnerApproved && 'PARTENAIRE', user.vip && 'VIP'];
   if (!partnerApproved && !user.vip) accountBadges.push('GRATUIT');
@@ -1860,7 +1885,15 @@ function App() {
             )}
             <div className="profile-identity">
               <h2>{profileTitle}</h2>
-              <span style={{ color: profileAccent.color }}>Membre Cache Radar · Niveau {profileLevel}</span>
+              <div className="profile-level-inline">
+                <span style={{ color: profileAccent.color }}>Membre Cache Radar · Niveau {profileLevel}</span>
+                <div className="profile-level-inline-progress" aria-label={`Progression niveau ${profileLevel} : ${Math.round(levelProgressPercent)} pour cent`}>
+                  <div className="profile-level-inline-track"><i style={{ width: `${levelProgressPercent}%` }} /></div>
+                  <strong>{Math.round(levelProgressPercent)}%</strong>
+                </div>
+                {nextLevelGift?.status === 'available' && <div className="profile-inline-reward">🎁 {nextLevelGift.item?.name || `Cadeau niveau ${nextLevelGift.level}`} est disponible <button type="button" disabled={levelRewardBusy !== null} onClick={() => claimLevelReward(Number(nextLevelGift.level))}>{levelRewardBusy === Number(nextLevelGift.level) ? '…' : 'Récupérer'}</button></div>}
+                {levelProgressError && <small className="profile-level-error">{levelProgressError}</small>}
+              </div>
               {profileTagline && <p style={{ margin: '5px 0 0', color: 'rgba(255,255,255,.82)', fontSize: 12 }}>{profileTagline}</p>}
               {(equippedCosmeticFrame || equippedCosmeticBanner || equippedCosmeticEffect) && <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginTop:7 }}>
                 {equippedCosmeticFrame && <span style={{ fontSize:10, padding:'4px 7px', borderRadius:20, background:'rgba(0,0,0,.32)', border:'1px solid rgba(255,255,255,.24)' }}>🖼️ {equippedCosmeticFrame.name}</span>}
@@ -1880,50 +1913,13 @@ function App() {
           </div>
         </section>
 
-        <section className="profile-level-card">
-          <div className="profile-section-heading">
-            <div><span className="eyebrow">TA PROGRESSION</span><h3>Niveau {profileLevel}</h3></div>
-            <span className="profile-level-pill">🏆 {levelProgressData?.xp_total ?? 0} bonnes réponses</span>
-          </div>
-          {levelProgressLoading && !levelProgressData ? <p className="fineprint">Chargement de ta progression…</p> : <>
-            <div className="profile-level-track"><i style={{ width: `${levelProgressPercent}%` }} /></div>
-            <div className="profile-progress-foot">
-              <span>{levelXpInLevel}/{levelXpPerLevel} bonnes réponses pour ce niveau</span>
-              <strong>{Number(levelProgressData?.xp_to_next_level ?? levelXpPerLevel)} restantes</strong>
-            </div>
-            <div className="profile-next-gift">
-              <span className="eyebrow">{nextLevelGift?.status === 'available' ? 'CADEAU DISPONIBLE À RÉCLAMER' : 'PROCHAIN CADEAU À DÉBLOQUER'}</span>
-              {nextLevelGift ? <>
-                <strong>🎁 {nextLevelGift.item?.name || `Récompense niveau ${nextLevelGift.level}`}</strong>
-                <small>Niveau {nextLevelGift.level} · {Math.max(0, (Number(nextLevelGift.level) - profileLevel) * levelXpPerLevel - levelXpInLevel)} bonnes réponses estimées avant ce palier</small>
-              </> : <strong>🌟 Tous les paliers de récompense jusqu'au niveau 50 sont atteints !</strong>}
-            </div>
-          </>}
-          {levelProgressError && <p role="alert" className="profile-level-error">{levelProgressError}</p>}
-          <div className="profile-section-heading" style={{ marginTop: 18 }}>
-            <div><span className="eyebrow">DU NIVEAU 5 AU NIVEAU 50</span><h3>Parcours des récompenses</h3></div>
-            <span className="profile-level-pill">{levelMilestones.filter(item => item.status === 'claimed').length}/{levelMilestones.length} obtenus</span>
-          </div>
-          <div className="profile-milestone-list">
-            {levelMilestones.map(milestone => {
-              const claimed = milestone.status === 'claimed';
-              const available = milestone.status === 'available';
-              return <div className={`profile-milestone ${claimed ? 'is-claimed' : available ? 'is-available' : ''}`} key={milestone.level}>
-                <div className="profile-milestone-level">N{milestone.level}</div>
-                <div className="profile-milestone-info">
-                  <strong>{milestone.item?.name || `Récompense niveau ${milestone.level}`}</strong>
-                  <small>{milestone.item?.description || 'Cadeau de progression'}</small>
-                </div>
-                {claimed
-                  ? <span className="profile-milestone-status">✓ Obtenu</span>
-                  : available
-                    ? <button type="button" className="profile-claim-button" disabled={levelRewardBusy !== null} onClick={() => claimLevelReward(Number(milestone.level))}>{levelRewardBusy === Number(milestone.level) ? '…' : 'Réclamer'}</button>
-                    : <span className="profile-milestone-status">🔒</span>}
-              </div>;
-            })}
-          </div>
-          <button type="button" className="profile-inventory-button" onClick={openRewardInventory}>🎒 Retrouver mes cadeaux dans l’inventaire <ChevronRight size={15} /></button>
-        </section>
+        {levelRewardNotice && <div className="profile-level-reward-toast" role="status" aria-live="polite">
+          <button type="button" className="profile-level-reward-close" aria-label="Fermer" onClick={() => setLevelRewardNotice(null)}>×</button>
+          <span className="eyebrow">🎉 NOUVEAU PALIER ATTEINT !</span>
+          <strong>Tu as débloqué : {levelRewardNotice.item?.name || `Récompense niveau ${levelRewardNotice.level}`}</strong>
+          <small>Ta récompense t’attend. Récupère-la pour l’ajouter à ton inventaire.</small>
+          <button type="button" className="profile-claim-button" disabled={levelRewardBusy !== null} onClick={() => claimLevelReward(Number(levelRewardNotice.level))}>{levelRewardBusy === Number(levelRewardNotice.level) ? 'Récupération…' : '🎁 Récupérer'}</button>
+        </div>}
 
         {profileEditorOpen && <div role="dialog" aria-modal="true" aria-label="Personnaliser mon profil" style={{ position: 'fixed', inset: 0, zIndex: 11000, overflowY: 'auto', background: '#10131b', color: '#fff', padding: 'max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom))' }}>
           <div style={{ maxWidth: 620, margin: '0 auto' }}>
@@ -2255,6 +2251,19 @@ function App() {
             border-radius: 17px;
             background: linear-gradient(145deg, rgba(255,255,255,.075), rgba(255,255,255,.025));
           }
+          .profile-level-inline { display:flex; flex-direction:column; gap:6px; margin-top:3px; min-width:0; }
+          .profile-level-inline-progress { display:flex; align-items:center; gap:7px; max-width:210px; }
+          .profile-level-inline-track { flex:1; height:5px; overflow:hidden; border-radius:20px; background:rgba(255,255,255,.16); }
+          .profile-level-inline-track i { display:block; height:100%; border-radius:20px; background:linear-gradient(90deg,#a77be8,#e1b8ff); transition:width .7s ease; }
+          .profile-level-inline-progress strong { min-width:28px; color:rgba(255,255,255,.72); font-size:10px; font-weight:800; }
+          .profile-inline-reward { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-top:3px; color:#f0d9ff; font-size:10px; }
+          .profile-inline-reward button { border:0; border-radius:20px; padding:5px 9px; color:#fff; background:linear-gradient(90deg,#9565d5,#6f86d8); font-size:10px; font-weight:800; }
+          .profile-level-reward-toast { position:fixed; z-index:12000; top:calc(env(safe-area-inset-top) + 18px); left:16px; right:16px; max-width:460px; margin:0 auto; display:flex; flex-direction:column; gap:8px; padding:17px; border:1px solid rgba(213,176,255,.48); border-radius:17px; color:#fff; background:linear-gradient(145deg,#39205b,#201631); box-shadow:0 16px 45px rgba(0,0,0,.48); animation:profileRewardPop .28s ease-out; }
+          .profile-level-reward-toast strong { font-size:15px; }
+          .profile-level-reward-toast small { color:rgba(255,255,255,.72); font-size:11px; line-height:1.45; }
+          .profile-level-reward-toast .profile-claim-button { align-self:flex-start; padding:9px 15px; font-size:12px; }
+          .profile-level-reward-close { position:absolute; top:7px; right:10px; border:0; background:transparent; color:#fff; font-size:22px; cursor:pointer; }
+          @keyframes profileRewardPop { from { opacity:0; transform:translateY(-10px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
           .profile-level-card {
             box-sizing:border-box; width:100%; min-width:0; padding:16px; margin:0 0 12px;
             border:1px solid rgba(198,154,255,.24); border-radius:17px;
