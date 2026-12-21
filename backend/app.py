@@ -1533,16 +1533,24 @@ def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
 CHRISTMAS_WHEEL_START = date(2026, 12, 21)
 CHRISTMAS_WHEEL_END = date(2026, 12, 25)
 CHRISTMAS_WHEEL_PRIZES = [
-    {"id":"points_10","name":"10 points","type":"points","value":10,"weight":24,"emoji":"⭐"},
-    {"id":"points_25","name":"25 points","type":"points","value":25,"weight":20,"emoji":"🎁"},
-    {"id":"points_50","name":"50 points","type":"points","value":50,"weight":13,"emoji":"💎"},
-    {"id":"points_100","name":"100 points","type":"points","value":100,"weight":5,"emoji":"🌟"},
-    {"id":"christmas_frame_snow","name":"Cadre Flocons de Noël","type":"cosmetic","value":0,"weight":12,"emoji":"❄️"},
-    {"id":"christmas_banner_winter","name":"Bannière Hiver Magique","type":"cosmetic","value":0,"weight":10,"emoji":"🧣"},
-    {"id":"level5_frame_bronze","name":"Cadre Bronze","type":"cosmetic","value":0,"weight":9,"emoji":"🏆"},
-    {"id":"banner_aurore","name":"Bannière Aurore Boréale","type":"cosmetic","value":0,"weight":7,"emoji":"✨"},
+    {"id":"points_50","name":"50 points bonus","type":"points","value":50,"weight":18,"emoji":"⭐","rarity":"commun","description":"50 points sont ajoutés immédiatement à ton solde CashRadar."},
+    {"id":"points_100","name":"100 points bonus","type":"points","value":100,"weight":16,"emoji":"🎁","rarity":"rare","description":"100 points à utiliser dans les fonctionnalités de CashRadar."},
+    {"id":"points_250","name":"250 points bonus","type":"points","value":250,"weight":12,"emoji":"💎","rarity":"rare","description":"Un joli bonus de 250 points crédité sur ton compte."},
+    {"id":"points_500","name":"500 points bonus","type":"points","value":500,"weight":7,"emoji":"🌟","rarity":"épique","description":"Un gros bonus de 500 points ajouté à ton solde."},
+    {"id":"points_1000","name":"1 000 points — JACKPOT","type":"points","value":1000,"weight":2,"emoji":"👑","rarity":"légendaire","description":"Le jackpot de Noël : 1 000 points bonus crédités sur ton compte !"},
+    {"id":"christmas_frame_snow","name":"Cadre Flocons dorés","type":"cosmetic","value":0,"weight":12,"emoji":"❄️","rarity":"épique","description":"Un cadre de profil exclusif avec des flocons et des reflets dorés. À retrouver dans ton inventaire de cosmétiques.","visual":"christmas_snow"},
+    {"id":"christmas_banner_winter","name":"Bannière Royaume de Noël","type":"cosmetic","value":0,"weight":10,"emoji":"🎄","rarity":"épique","description":"Une bannière hivernale exclusive pour personnaliser ton profil. À retrouver dans ton inventaire.","visual":"christmas_winter"},
+    {"id":"christmas_frame_santa","name":"Cadre Père Noël","type":"cosmetic","value":0,"weight":8,"emoji":"🎅","rarity":"rare","description":"Un cadre festif rouge et or inspiré du Père Noël.","visual":"christmas_santa"},
+    {"id":"christmas_banner_aurora","name":"Bannière Aurore boréale","type":"cosmetic","value":0,"weight":7,"emoji":"🌌","rarity":"légendaire","description":"Une bannière rare aux couleurs lumineuses d'une aurore boréale.","visual":"christmas_aurora"},
+    {"id":"level5_frame_bronze","name":"Cadre Bronze","type":"cosmetic","value":0,"weight":5,"emoji":"🏆","rarity":"rare","description":"Un cadre Bronze pour mettre ton profil en valeur.","visual":"bronze"},
+    {"id":"banner_aurore","name":"Bannière Aurore Boréale","type":"cosmetic","value":0,"weight":3,"emoji":"✨","rarity":"épique","description":"Une bannière lumineuse aux nuances vertes et bleues.","visual":"aurora"},
 ]
 CHRISTMAS_WHEEL_PRIZE_BY_ID = {item["id"]: item for item in CHRISTMAS_WHEEL_PRIZES}
+# Compatibilité : permet de récupérer un ancien tirage déjà enregistré avant la mise à jour.
+CHRISTMAS_WHEEL_PRIZE_BY_ID.update({
+    "points_10": {"id":"points_10","name":"10 points","type":"points","value":10,"emoji":"⭐","description":"10 points bonus.","rarity":"commun"},
+    "points_25": {"id":"points_25","name":"25 points","type":"points","value":25,"emoji":"🎁","description":"25 points bonus.","rarity":"commun"},
+})
 
 def christmas_wheel_payload(draw):
     if not draw:
@@ -1550,7 +1558,9 @@ def christmas_wheel_payload(draw):
     prize = CHRISTMAS_WHEEL_PRIZE_BY_ID.get(draw.prize_id, {})
     return {"day":draw.day_key,"prize_id":draw.prize_id,"prize_name":draw.prize_name,
             "prize_type":draw.prize_type,"prize_value":draw.prize_value,
-            "emoji":prize.get("emoji","🎁"),"prize_index":next((i for i,item in enumerate(CHRISTMAS_WHEEL_PRIZES) if item["id"]==draw.prize_id),0),"status":draw.status,"claimed":draw.status=="claimed"}
+            "emoji":prize.get("emoji","🎁"),"description":prize.get("description","Cadeau spécial de Noël à récupérer dans ton compte."),
+            "rarity":prize.get("rarity","rare"),"visual":prize.get("visual",prize.get("emoji","🎁")),
+            "prize_index":next((i for i,item in enumerate(CHRISTMAS_WHEEL_PRIZES) if item["id"]==draw.prize_id),0),"status":draw.status,"claimed":draw.status=="claimed"}
 
 @app.get("/events/christmas-wheel/status")
 def christmas_wheel_status(session: Session = Depends(db), user: User = Depends(current_user)):
@@ -1640,6 +1650,8 @@ COSMETIC_CATALOG = [
     # Récompenses événement Noël : attribuées uniquement par la roue.
     {"id": "christmas_frame_snow", "name": "Cadre Flocons de Noël", "description": "Cadre festif édition limitée Noël 2026.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "epique", "vip_only": False, "visual": "christmas_snow", "reward_only": True},
     {"id": "christmas_banner_winter", "name": "Bannière Hiver Magique", "description": "Bannière spéciale de l'événement de Noël 2026.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "christmas_winter", "reward_only": True},
+    {"id": "christmas_frame_santa", "name": "Cadre Père Noël", "description": "Cadre rouge et or exclusif inspiré du Père Noël.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "christmas_santa", "reward_only": True},
+    {"id": "christmas_banner_aurora", "name": "Bannière Aurore boréale", "description": "Bannière exclusive aux reflets d'aurore boréale.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "legendaire", "vip_only": False, "visual": "christmas_aurora", "reward_only": True},
     # Récompenses de niveaux : visibles dans l'inventaire après réclamation, jamais vendues en boutique.
     {"id": "level5_frame_bronze", "name": "Cadre Bronze", "description": "Récompense du niveau 5.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "level_bronze", "reward_only": True},
     {"id": "level10_banner_france", "name": "Bannière France", "description": "Récompense du niveau 10.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "level_france", "reward_only": True},
