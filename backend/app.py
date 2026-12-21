@@ -125,6 +125,16 @@ class Ledger(Base):
     note = Column(String, default="")
     created_at = Column(DateTime, default=utc_now)
 
+class PointsLedger(Base):
+    __tablename__ = "points_ledger"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    points_delta = Column(Integer, nullable=False)
+    kind = Column(String, nullable=False)
+    note = Column(String, default="")
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
+
 class UserNotification(Base):
     __tablename__ = "user_notifications"
     id = Column(Integer, primary_key=True)
@@ -726,6 +736,8 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db), user
     if correct:
         reward = POINT_VALUE.quantize(CENT, rounding=ROUND_HALF_UP)
         user.points = int(user.points or 0) + 1
+        session.add(PointsLedger(user_id=user.id, points_delta=1, kind="quiz_point",
+            note=f"Point gagné au quiz #{quiz.id}"))
         user.euro_balance = (Decimal(user.euro_balance or 0) + reward).quantize(CENT)
         session.add(Ledger(user_id=user.id, amount_eur=reward, kind="quiz_reward", note=f"Récompense du quiz #{quiz.id}"))
 
@@ -735,6 +747,8 @@ def answer(quiz_id: int, payload: AnswerIn, session: Session = Depends(db), user
             converted_points = conversion_count * POINTS_PER_CONVERSION
             conversion_eur = (POINTS_CONVERSION_REWARD * conversion_count).quantize(CENT)
             user.points = int(user.points or 0) - converted_points
+            session.add(PointsLedger(user_id=user.id, points_delta=-converted_points,
+                kind="points_conversion", note=f"Conversion automatique de {converted_points} points en {conversion_eur:.2f} €"))
             user.euro_balance = (Decimal(user.euro_balance or 0) + conversion_eur).quantize(CENT)
             session.add(Ledger(
                 user_id=user.id,
@@ -1476,17 +1490,27 @@ def mark_user_notification_read(notification_id: int, session: Session=Depends(d
 
 @app.get("/wallet")
 def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
-    ledger=session.query(Ledger).filter_by(user_id=user.id).order_by(Ledger.created_at.desc()).limit(50).all()
-    withdrawals=session.query(Withdrawal).filter_by(user_id=user.id).order_by(Withdrawal.created_at.desc()).limit(20).all()
+    ledger=session.query(Ledger).filter_by(user_id=user.id).order_by(Ledger.created_at.desc(), Ledger.id.desc()).limit(100).all()
+    points_ledger=session.query(PointsLedger).filter_by(user_id=user.id).order_by(PointsLedger.created_at.desc(), PointsLedger.id.desc()).limit(100).all()
+    withdrawals=session.query(Withdrawal).filter_by(user_id=user.id).order_by(Withdrawal.created_at.desc(), Withdrawal.id.desc()).limit(50).all()
     mission_claim = session.query(TelegramMissionClaim).filter_by(user_id=user.id).first()
-    return {"balance_eur":str(user.euro_balance),"points":user.points,"point_value_eur":str(POINT_VALUE),
-        "points_per_conversion":POINTS_PER_CONVERSION,"conversion_reward_eur":str(POINTS_CONVERSION_REWARD),
-        "minimum_withdrawal_eur":str(MIN_WITHDRAWAL),"rewards_enabled":True,"withdrawals_enabled":WITHDRAWALS_ENABLED,
+    return {
+        "balance_eur":str(user.euro_balance),
+        "points":int(user.points or 0),
+        "point_value_eur":str(POINT_VALUE),
+        "points_per_conversion":POINTS_PER_CONVERSION,
+        "conversion_reward_eur":str(POINTS_CONVERSION_REWARD),
+        "minimum_withdrawal_eur":str(MIN_WITHDRAWAL),
+        "rewards_enabled":True,
+        "withdrawals_enabled":WITHDRAWALS_ENABLED,
         "telegram_mission_completed": bool(mission_claim),
-        "ledger":[{"amount_eur":str(x.amount_eur),"kind":x.kind,"note":x.note,"date":as_utc(x.created_at).isoformat()} for x in ledger],
+        "ledger":[{"id":x.id,"amount_eur":str(x.amount_eur),"kind":x.kind,"note":x.note,
+            "date":as_utc(x.created_at).isoformat() if x.created_at else None} for x in ledger],
+        "points_ledger":[{"id":x.id,"points_delta":x.points_delta,"kind":x.kind,"note":x.note,
+            "date":as_utc(x.created_at).isoformat() if x.created_at else None} for x in points_ledger],
         "withdrawals":[{"id":x.id,"amount_eur":str(x.amount_eur),"status":x.status,"method":x.method,
-            "destination":x.destination,"date":as_utc(x.created_at).isoformat()} for x in withdrawals]}
-
+            "destination":x.destination,"date":as_utc(x.created_at).isoformat() if x.created_at else None} for x in withdrawals],
+    }
 
 
 
@@ -1913,7 +1937,10 @@ def admin_adjust_user(telegram_id: str,payload: AdminUserAdjustmentIn,session: S
     if euro:
         details.append(f"Euros {euro:+.2f} €"); session.add(Ledger(user_id=u.id,amount_eur=euro,kind="admin_balance_adjustment",note=f"{note} — {euro:+.2f} €"))
     if points:
-        details.append(f"Points {points:+d}"); session.add(Ledger(user_id=u.id,amount_eur=Decimal("0.00"),kind="admin_points_adjustment",note=f"{note} — {points:+d} point(s)"))
+        details.append(f"Points {points:+d}")
+        session.add(Ledger(user_id=u.id,amount_eur=Decimal("0.00"),kind="admin_points_adjustment",note=f"{note} — {points:+d} point(s)"))
+        session.add(PointsLedger(user_id=u.id, points_delta=points, kind="admin_adjustment",
+            note=f"{note} — {points:+d} point(s)"))
 
     # Notification persistante : elle reste disponible jusqu'à son affichage
     # puis son accusé de lecture explicite par le frontend.
