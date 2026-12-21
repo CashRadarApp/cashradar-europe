@@ -2131,4 +2131,10 @@ def admin_partner_applications(session: Session = Depends(db), x_admin_secret: s
     return result
 
 @app.post("/admin/partner-applications/{application_id}/decision")
-def admin_decide_partner_application(application_id: int, payload: PartnerDecision
+def admin_decide_partner_application(
+    application_id: int,
+    payload: PartnerDecisionIn,
+    session: Session = Depends(db),
+    x_admin_secret: str = Header(default=""),
+    x_telegram_init_data: str = Header(default="")
+):
