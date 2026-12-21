@@ -1,5 +1,5 @@
 import os, json, hmac, hashlib, time, urllib.parse, secrets, re, random, html, threading
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -262,6 +262,21 @@ class CosmeticEquipIn(BaseModel):
 
 
 FLAME_REWARDS = tuple(Decimal(value) for value in ("5.00", "10.00", "15.00", "20.00", "25.00", "30.00", "50.00"))
+
+
+class ChristmasWheelDraw(Base):
+    __tablename__ = "christmas_wheel_draws"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    day_key = Column(String(10), nullable=False, index=True)
+    prize_id = Column(String(60), nullable=False)
+    prize_name = Column(String(100), nullable=False)
+    prize_type = Column(String(20), nullable=False)
+    prize_value = Column(Integer, nullable=False, default=0)
+    status = Column(String(20), nullable=False, default="pending")
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    claimed_at = Column(DateTime, nullable=True)
+    __table_args__ = (UniqueConstraint("user_id", "day_key", name="uq_christmas_wheel_user_day"),)
 
 Base.metadata.create_all(engine)
 
@@ -1514,6 +1529,100 @@ def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
 
 
 
+
+CHRISTMAS_WHEEL_START = date(2026, 12, 22)
+CHRISTMAS_WHEEL_END = date(2026, 12, 25)
+CHRISTMAS_WHEEL_PRIZES = [
+    {"id":"points_10","name":"10 points","type":"points","value":10,"weight":24,"emoji":"⭐"},
+    {"id":"points_25","name":"25 points","type":"points","value":25,"weight":20,"emoji":"🎁"},
+    {"id":"points_50","name":"50 points","type":"points","value":50,"weight":13,"emoji":"💎"},
+    {"id":"points_100","name":"100 points","type":"points","value":100,"weight":5,"emoji":"🌟"},
+    {"id":"christmas_frame_snow","name":"Cadre Flocons de Noël","type":"cosmetic","value":0,"weight":12,"emoji":"❄️"},
+    {"id":"christmas_banner_winter","name":"Bannière Hiver Magique","type":"cosmetic","value":0,"weight":10,"emoji":"🧣"},
+    {"id":"level5_frame_bronze","name":"Cadre Bronze","type":"cosmetic","value":0,"weight":9,"emoji":"🏆"},
+    {"id":"banner_aurore","name":"Bannière Aurore Boréale","type":"cosmetic","value":0,"weight":7,"emoji":"✨"},
+]
+CHRISTMAS_WHEEL_PRIZE_BY_ID = {item["id"]: item for item in CHRISTMAS_WHEEL_PRIZES}
+
+def christmas_wheel_payload(draw):
+    if not draw:
+        return None
+    prize = CHRISTMAS_WHEEL_PRIZE_BY_ID.get(draw.prize_id, {})
+    return {"day":draw.day_key,"prize_id":draw.prize_id,"prize_name":draw.prize_name,
+            "prize_type":draw.prize_type,"prize_value":draw.prize_value,
+            "emoji":prize.get("emoji","🎁"),"prize_index":next((i for i,item in enumerate(CHRISTMAS_WHEEL_PRIZES) if item["id"]==draw.prize_id),0),"status":draw.status,"claimed":draw.status=="claimed"}
+
+@app.get("/events/christmas-wheel/status")
+def christmas_wheel_status(session: Session = Depends(db), user: User = Depends(current_user)):
+    today = date.fromisoformat(paris_day_key())
+    active = CHRISTMAS_WHEEL_START <= today <= CHRISTMAS_WHEEL_END
+    if not active:
+        return {"active":False,"available":False,"day":today.isoformat(),"draw":None}
+    draw = session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=today.isoformat()).first()
+    return {"active":True,"available":draw is None or draw.status!="claimed",
+            "day":today.isoformat(),"draw":christmas_wheel_payload(draw),
+            "start_date":CHRISTMAS_WHEEL_START.isoformat(),"end_date":CHRISTMAS_WHEEL_END.isoformat()}
+
+@app.post("/events/christmas-wheel/spin")
+def christmas_wheel_spin(session: Session = Depends(db), user: User = Depends(current_user)):
+    today = date.fromisoformat(paris_day_key())
+    if not (CHRISTMAS_WHEEL_START <= today <= CHRISTMAS_WHEEL_END):
+        raise HTTPException(403,"La roue de Noël n'est pas disponible aujourd'hui.")
+    day_key=today.isoformat()
+    existing=session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=day_key).first()
+    if existing:
+        return {"ok":True,"draw":christmas_wheel_payload(existing),"already_spun":True}
+    prize=random.choices(CHRISTMAS_WHEEL_PRIZES,weights=[p["weight"] for p in CHRISTMAS_WHEEL_PRIZES],k=1)[0]
+    draw=ChristmasWheelDraw(user_id=user.id,day_key=day_key,prize_id=prize["id"],prize_name=prize["name"],
+                           prize_type=prize["type"],prize_value=prize["value"],status="pending")
+    session.add(draw)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        draw=session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=day_key).first()
+        if not draw: raise HTTPException(409,"Le tirage n'a pas pu être enregistré. Réessaie.")
+        return {"ok":True,"draw":christmas_wheel_payload(draw),"already_spun":True}
+    return {"ok":True,"draw":christmas_wheel_payload(draw),"already_spun":False}
+
+@app.post("/events/christmas-wheel/claim")
+def christmas_wheel_claim(session: Session = Depends(db), user: User = Depends(current_user)):
+    day_key=paris_day_key()
+    draw=session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=day_key).with_for_update().first()
+    if not draw: raise HTTPException(404,"Aucun cadeau tiré aujourd'hui.")
+    if draw.status=="claimed":
+        return {"ok":True,"already_claimed":True,"draw":christmas_wheel_payload(draw)}
+    prize=CHRISTMAS_WHEEL_PRIZE_BY_ID.get(draw.prize_id)
+    if not prize: raise HTTPException(500,"Cette récompense n'est plus disponible.")
+    if prize["type"]=="points":
+        updated=session.query(User).filter_by(id=user.id).update(
+            {User.points:User.points+int(prize["value"])},synchronize_session=False)
+        if updated!=1:
+            session.rollback()
+            raise HTTPException(404,"Compte introuvable.")
+        session.add(PointsLedger(user_id=user.id,points_delta=int(prize["value"]),
+            kind="christmas_wheel",note=f"Cadeau roue de Noël du {day_key}"))
+    else:
+        item=COSMETIC_BY_ID.get(prize["id"])
+        if not item: raise HTTPException(500,"Objet cadeau introuvable.")
+        owned=session.query(CosmeticOwnership).filter_by(user_id=user.id,item_id=item["id"]).first()
+        if not owned:
+            session.add(CosmeticOwnership(user_id=user.id,item_id=item["id"],slot=item["slot"],equipped=False))
+    draw.status="claimed"
+    draw.claimed_at=utc_now()
+    session.add(UserNotification(user_id=user.id,title="🎄 Cadeau de Noël récupéré !",
+        message=f"Tu as récupéré : {draw.prize_name}.",
+        points_delta=int(prize["value"]) if prize["type"]=="points" else 0,
+        notification_type="christmas_wheel"))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        draw=session.query(ChristmasWheelDraw).filter_by(user_id=user.id,day_key=day_key).first()
+        if not draw or draw.status!="claimed":
+            raise HTTPException(409,"Le cadeau n'a pas pu être ajouté. Réessaie.")
+    return {"ok":True,"already_claimed":False,"draw":christmas_wheel_payload(draw)}
+
 # Boutique cosmétique : catalogue fixe côté serveur, prix et droits jamais fournis par le client.
 COSMETIC_CATALOG = [
     {"id": "frame_france_tricolore", "name": "France Tricolore", "description": "Cadre bleu, blanc, rouge aux reflets métalliques.", "category": "cadre", "slot": "frame", "price_eur": "4.99", "rarity": "rare", "vip_only": False, "visual": "france"},
@@ -1528,6 +1637,9 @@ COSMETIC_CATALOG = [
     {"id": "banner_royal_gold", "name": "Empire Doré", "description": "Bannière noire et or réservée aux VIP.", "category": "banniere", "slot": "banner", "price_eur": "14.99", "rarity": "legendaire", "vip_only": True, "visual": "gold"},
     {"id": "effect_electricite", "name": "Électricité", "description": "Halo électrique autour de l'avatar.", "category": "effet", "slot": "effect", "price_eur": "6.99", "rarity": "rare", "vip_only": False, "visual": "electric"},
     {"id": "effect_holographique", "name": "Holographique", "description": "Reflets holographiques exclusifs VIP.", "category": "effet", "slot": "effect", "price_eur": "11.99", "rarity": "legendaire", "vip_only": True, "visual": "holo"},
+    # Récompenses événement Noël : attribuées uniquement par la roue.
+    {"id": "christmas_frame_snow", "name": "Cadre Flocons de Noël", "description": "Cadre festif édition limitée Noël 2026.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "epique", "vip_only": False, "visual": "christmas_snow", "reward_only": True},
+    {"id": "christmas_banner_winter", "name": "Bannière Hiver Magique", "description": "Bannière spéciale de l'événement de Noël 2026.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "christmas_winter", "reward_only": True},
     # Récompenses de niveaux : visibles dans l'inventaire après réclamation, jamais vendues en boutique.
     {"id": "level5_frame_bronze", "name": "Cadre Bronze", "description": "Récompense du niveau 5.", "category": "cadre", "slot": "frame", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "level_bronze", "reward_only": True},
     {"id": "level10_banner_france", "name": "Bannière France", "description": "Récompense du niveau 10.", "category": "banniere", "slot": "banner", "price_eur": "0.00", "rarity": "rare", "vip_only": False, "visual": "level_france", "reward_only": True},
