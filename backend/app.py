@@ -229,6 +229,28 @@ class PartnerApplication(Base):
     reviewed_at = Column(DateTime, nullable=True)
 
 
+class CosmeticOwnership(Base):
+    __tablename__ = "cosmetic_ownership"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    item_id = Column(String(60), nullable=False)
+    slot = Column(String(20), nullable=False)
+    equipped = Column(Boolean, nullable=False, default=False)
+    purchased_at = Column(DateTime, nullable=False, default=utc_now)
+    __table_args__ = (
+        UniqueConstraint("user_id", "item_id", name="uq_cosmetic_user_item"),
+    )
+
+
+class CosmeticPurchaseIn(BaseModel):
+    item_id: str = Field(min_length=1, max_length=60)
+
+
+class CosmeticEquipIn(BaseModel):
+    item_id: str = Field(min_length=1, max_length=60)
+    equipped: bool = True
+
+
 FLAME_REWARDS = tuple(Decimal(value) for value in ("5.00", "10.00", "15.00", "20.00", "25.00", "30.00", "50.00"))
 
 Base.metadata.create_all(engine)
@@ -1464,6 +1486,129 @@ def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
         "ledger":[{"amount_eur":str(x.amount_eur),"kind":x.kind,"note":x.note,"date":as_utc(x.created_at).isoformat()} for x in ledger],
         "withdrawals":[{"id":x.id,"amount_eur":str(x.amount_eur),"status":x.status,"method":x.method,
             "destination":x.destination,"date":as_utc(x.created_at).isoformat()} for x in withdrawals]}
+
+
+
+
+# Boutique cosmétique : catalogue fixe côté serveur, prix et droits jamais fournis par le client.
+COSMETIC_CATALOG = [
+    {"id": "frame_france_tricolore", "name": "France Tricolore", "description": "Cadre bleu, blanc, rouge aux reflets métalliques.", "category": "cadre", "slot": "frame", "price_eur": "4.99", "rarity": "rare", "vip_only": False, "visual": "france"},
+    {"id": "frame_tour_eiffel", "name": "Paris Lumière", "description": "Cadre inspiré de la Tour Eiffel et des lumières de Paris.", "category": "cadre", "slot": "frame", "price_eur": "6.99", "rarity": "epique", "vip_only": False, "visual": "paris"},
+    {"id": "frame_coq_royal", "name": "Coq Royal", "description": "Emblème français avec finitions dorées.", "category": "cadre", "slot": "frame", "price_eur": "8.99", "rarity": "epique", "vip_only": False, "visual": "royal"},
+    {"id": "frame_diamant", "name": "Diamant Absolu", "description": "Contour cristal aux reflets glacés.", "category": "cadre", "slot": "frame", "price_eur": "12.99", "rarity": "legendaire", "vip_only": True, "visual": "diamond"},
+    {"id": "frame_flammes", "name": "Brasier", "description": "Cadre flamboyant rouge et orange.", "category": "cadre", "slot": "frame", "price_eur": "9.99", "rarity": "legendaire", "vip_only": False, "visual": "fire"},
+    {"id": "frame_neon_loup", "name": "Loup Néon", "description": "Silhouette de loup et halo électrique.", "category": "cadre", "slot": "frame", "price_eur": "10.99", "rarity": "epique", "vip_only": False, "visual": "wolf"},
+    {"id": "banner_galaxie", "name": "Galaxie Infinie", "description": "Bannière cosmique aux nuances violettes.", "category": "banniere", "slot": "banner", "price_eur": "5.99", "rarity": "rare", "vip_only": False, "visual": "galaxy"},
+    {"id": "banner_france_elite", "name": "Élite Française", "description": "Bannière tricolore édition prestige.", "category": "banniere", "slot": "banner", "price_eur": "7.99", "rarity": "epique", "vip_only": False, "visual": "tricolor"},
+    {"id": "banner_aurore", "name": "Aurore Boréale", "description": "Dégradé lumineux vert et bleu.", "category": "banniere", "slot": "banner", "price_eur": "8.99", "rarity": "epique", "vip_only": False, "visual": "aurora"},
+    {"id": "banner_royal_gold", "name": "Empire Doré", "description": "Bannière noire et or réservée aux VIP.", "category": "banniere", "slot": "banner", "price_eur": "14.99", "rarity": "legendaire", "vip_only": True, "visual": "gold"},
+    {"id": "effect_electricite", "name": "Électricité", "description": "Halo électrique autour de l'avatar.", "category": "effet", "slot": "effect", "price_eur": "6.99", "rarity": "rare", "vip_only": False, "visual": "electric"},
+    {"id": "effect_holographique", "name": "Holographique", "description": "Reflets holographiques exclusifs VIP.", "category": "effet", "slot": "effect", "price_eur": "11.99", "rarity": "legendaire", "vip_only": True, "visual": "holo"},
+]
+COSMETIC_BY_ID = {item["id"]: item for item in COSMETIC_CATALOG}
+
+
+def cosmetic_item_payload(item, owned=False, equipped=False):
+    return {**item, "owned": bool(owned), "equipped": bool(equipped)}
+
+
+@app.get("/cosmetics/shop")
+def cosmetics_shop(session: Session = Depends(db), user: User = Depends(current_user)):
+    owned_ids = {
+        row.item_id: row.equipped
+        for row in session.query(CosmeticOwnership).filter_by(user_id=user.id).all()
+    }
+    is_vip = vip_is_active(user)
+    return {
+        "items": [
+            cosmetic_item_payload(item, item["id"] in owned_ids, owned_ids.get(item["id"], False))
+            for item in COSMETIC_CATALOG
+            if not item["vip_only"] or is_vip
+        ],
+        "balance_eur": str(Decimal(user.euro_balance or 0).quantize(CENT)),
+        "vip": is_vip,
+    }
+
+
+@app.get("/cosmetics/inventory")
+def cosmetics_inventory(session: Session = Depends(db), user: User = Depends(current_user)):
+    rows = session.query(CosmeticOwnership).filter_by(user_id=user.id).order_by(
+        CosmeticOwnership.purchased_at.desc(), CosmeticOwnership.id.desc()
+    ).all()
+    return {
+        "items": [
+            cosmetic_item_payload(COSMETIC_BY_ID[row.item_id], True, row.equipped)
+            for row in rows if row.item_id in COSMETIC_BY_ID
+        ]
+    }
+
+
+@app.post("/cosmetics/purchase")
+def purchase_cosmetic(payload: CosmeticPurchaseIn, session: Session = Depends(db),
+                      user: User = Depends(current_user)):
+    item = COSMETIC_BY_ID.get(payload.item_id)
+    if not item:
+        raise HTTPException(404, "Cet objet cosmétique n'existe pas.")
+    if item["vip_only"] and not vip_is_active(user):
+        raise HTTPException(403, "Cet objet est réservé aux membres VIP.")
+    if session.query(CosmeticOwnership.id).filter_by(user_id=user.id, item_id=item["id"]).first():
+        raise HTTPException(409, "Tu possèdes déjà cet objet.")
+
+    price = Decimal(item["price_eur"]).quantize(CENT)
+    # Débit atomique : le solde ne peut pas devenir négatif en cas de clics simultanés.
+    updated = session.query(User).filter(
+        User.id == user.id,
+        User.euro_balance >= price
+    ).update(
+        {User.euro_balance: User.euro_balance - price},
+        synchronize_session=False
+    )
+    if updated != 1:
+        session.rollback()
+        raise HTTPException(400, "Solde insuffisant pour acheter cet objet.")
+
+    ownership = CosmeticOwnership(
+        user_id=user.id, item_id=item["id"], slot=item["slot"], equipped=False
+    )
+    session.add(ownership)
+    session.add(Ledger(
+        user_id=user.id, amount_eur=-price, kind="cosmetic_purchase",
+        note=f"Achat cosmétique : {item['name']} ({item['id']})"
+    ))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "Cet objet est déjà présent dans ton inventaire.")
+    refreshed = session.query(User).filter_by(id=user.id).first()
+    return {
+        "ok": True, "message": f"{item['name']} a été ajouté à ton inventaire.",
+        "item": cosmetic_item_payload(item, True, False),
+        "balance_eur": str(Decimal(refreshed.euro_balance or 0).quantize(CENT)),
+    }
+
+
+@app.post("/cosmetics/equip")
+def equip_cosmetic(payload: CosmeticEquipIn, session: Session = Depends(db),
+                   user: User = Depends(current_user)):
+    item = COSMETIC_BY_ID.get(payload.item_id)
+    if not item:
+        raise HTTPException(404, "Cet objet cosmétique n'existe pas.")
+    owned = session.query(CosmeticOwnership).filter_by(
+        user_id=user.id, item_id=item["id"]
+    ).first()
+    if not owned:
+        raise HTTPException(403, "Tu dois posséder cet objet avant de l'équiper.")
+    if payload.equipped:
+        session.query(CosmeticOwnership).filter(
+            CosmeticOwnership.user_id == user.id,
+            CosmeticOwnership.slot == item["slot"]
+        ).update({CosmeticOwnership.equipped: False}, synchronize_session=False)
+        owned.equipped = True
+    else:
+        owned.equipped = False
+    session.commit()
+    return {"ok": True, "item_id": item["id"], "equipped": bool(owned.equipped)}
 
 
 @app.get("/activity")
