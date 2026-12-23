@@ -72,6 +72,7 @@ class User(Base):
     vip_charge_id = Column(String, default="")
     partner_status = Column(String(20), nullable=False, default="free")
     points = Column(Integer, default=0)
+    xp_bonus = Column(Integer, nullable=False, default=0)
     euro_balance = Column(Numeric(12, 2), default=0)
     created_at = Column(DateTime, default=utc_now)
 
@@ -264,6 +265,20 @@ class CosmeticEquipIn(BaseModel):
 FLAME_REWARDS = tuple(Decimal(value) for value in ("5.00", "10.00", "15.00", "20.00", "25.00", "30.00", "50.00"))
 
 
+class MysteryChestOpening(Base):
+    __tablename__ = "mystery_chest_openings"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    day_key = Column(String(10), nullable=False, index=True)
+    rarity = Column(String(20), nullable=False)
+    reward_type = Column(String(20), nullable=False)
+    # XP/points are stored as whole units; money is stored in cents.
+    reward_value = Column(Integer, nullable=False)
+    is_first_opening = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    __table_args__ = (UniqueConstraint("user_id", "day_key", name="uq_mystery_chest_user_day"),)
+
+
 class ChristmasWheelDraw(Base):
     __tablename__ = "christmas_wheel_draws"
     id = Column(Integer, primary_key=True)
@@ -311,6 +326,23 @@ def migrate_news_schema():
             connection.execute(text("ALTER TABLE user_notifications ADD COLUMN related_id INTEGER"))
 
 migrate_news_schema()
+
+def migrate_mystery_chest_schema():
+    """Ajoute le compteur XP bonus sans modifier les données existantes."""
+    with engine.begin() as connection:
+        if DATABASE_URL.startswith("sqlite"):
+            columns = {row[1] for row in connection.execute(text("PRAGMA table_info(users)")).fetchall()}
+        else:
+            columns = {row[0] for row in connection.execute(text(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"
+            )).fetchall()}
+        if "xp_bonus" not in columns:
+            connection.execute(text(
+                "ALTER TABLE users ADD COLUMN xp_bonus INTEGER NOT NULL DEFAULT 0"
+            ))
+
+migrate_mystery_chest_schema()
+
 app = FastAPI(title="Cache Radar API", version="0.8.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -1530,6 +1562,171 @@ def wallet(session: Session=Depends(db),user: User=Depends(current_user)):
 
 
 
+# Coffres mystères quotidiens.
+# Le premier coffre est légendaire côté serveur, sans annonce préalable dans le statut.
+MYSTERY_CHEST_RARITY_WEIGHTS = {"rare": 75, "epique": 20, "legendaire": 5}
+MYSTERY_CHEST_REWARDS = {
+    "rare": {
+        "xp": (250, 1000),
+        "points": (50, 200),
+        "money_cents": (10, 50),       # 0,10 € à 0,50 €
+    },
+    "epique": {
+        "xp": (1000, 3000),
+        "points": (200, 600),
+        "money_cents": (50, 200),      # 0,50 € à 2,00 €
+    },
+    "legendaire": {
+        "xp": (3000, 10000),
+        "points": (600, 2000),
+        "money_cents": (200, 500),     # 2,00 € à 5,00 €
+    },
+}
+MYSTERY_CHEST_REWARD_TYPES = ("xp", "points", "money")
+
+
+def mystery_chest_payload(draw):
+    if not draw:
+        return None
+    if draw.reward_type == "money":
+        reward_amount = str((Decimal(draw.reward_value) / Decimal("100")).quantize(CENT))
+        reward_label = f"{reward_amount} €"
+    elif draw.reward_type == "points":
+        reward_amount = int(draw.reward_value)
+        reward_label = f"{reward_amount} points"
+    else:
+        reward_amount = int(draw.reward_value)
+        reward_label = f"{reward_amount} XP"
+    return {
+        "id": draw.id,
+        "day": draw.day_key,
+        "rarity": draw.rarity,
+        "reward_type": draw.reward_type,
+        "reward_value": reward_amount,
+        "reward_label": reward_label,
+        "opened_at": as_utc(draw.created_at).isoformat() if draw.created_at else None,
+    }
+
+
+@app.get("/chests/status")
+def mystery_chest_status(session: Session = Depends(db), user: User = Depends(current_user)):
+    today = paris_day_key()
+    draw = session.query(MysteryChestOpening).filter_by(
+        user_id=user.id, day_key=today
+    ).first()
+    # Ne jamais révéler si le prochain coffre sera garanti légendaire.
+    return {
+        "available": draw is None,
+        "day": today,
+        "timezone": "Europe/Paris",
+        "draw": mystery_chest_payload(draw),
+        "next_reset_at": next_paris_midnight_utc().isoformat(),
+    }
+
+
+@app.post("/chests/open")
+def open_mystery_chest(session: Session = Depends(db), user: User = Depends(current_user)):
+    today = paris_day_key()
+    existing = session.query(MysteryChestOpening).filter_by(
+        user_id=user.id, day_key=today
+    ).first()
+    if existing:
+        return {
+            "ok": True,
+            "already_opened": True,
+            "draw": mystery_chest_payload(existing),
+            "levels": level_progress_payload(session, user),
+        }
+
+    # Le tout premier coffre de l'utilisateur est légendaire, sans l'annoncer au préalable.
+    has_opened_before = session.query(MysteryChestOpening.id).filter_by(
+        user_id=user.id
+    ).first() is not None
+    if not has_opened_before:
+        rarity = "legendaire"
+    else:
+        rarity = random.choices(
+            list(MYSTERY_CHEST_RARITY_WEIGHTS.keys()),
+            weights=list(MYSTERY_CHEST_RARITY_WEIGHTS.values()),
+            k=1,
+        )[0]
+
+    reward_type = random.choice(MYSTERY_CHEST_REWARD_TYPES)
+    minimum, maximum = MYSTERY_CHEST_REWARDS[rarity][
+        "money_cents" if reward_type == "money" else reward_type
+    ]
+    reward_value = random.randint(minimum, maximum)
+
+    # Créditer la récompense dans la même transaction que l'enregistrement du tirage.
+    if reward_type == "xp":
+        user.xp_bonus = int(user.xp_bonus or 0) + reward_value
+    elif reward_type == "points":
+        user.points = int(user.points or 0) + reward_value
+        session.add(PointsLedger(
+            user_id=user.id,
+            points_delta=reward_value,
+            kind="mystery_chest",
+            note=f"Coffre mystère {rarity} — {reward_value} points",
+        ))
+    else:
+        reward_eur = (Decimal(reward_value) / Decimal("100")).quantize(CENT)
+        user.euro_balance = (Decimal(user.euro_balance or 0) + reward_eur).quantize(CENT)
+        session.add(Ledger(
+            user_id=user.id,
+            amount_eur=reward_eur,
+            kind="mystery_chest",
+            note=f"Coffre mystère {rarity} — {reward_eur:.2f} €",
+        ))
+
+    draw = MysteryChestOpening(
+        user_id=user.id,
+        day_key=today,
+        rarity=rarity,
+        reward_type=reward_type,
+        reward_value=reward_value,
+        is_first_opening=not has_opened_before,
+    )
+    session.add(draw)
+    try:
+        session.flush()
+        payload = mystery_chest_payload(draw)
+        session.add(UserNotification(
+            user_id=user.id,
+            title="🎁 Ton coffre mystère est ouvert !",
+            message=f"Tu as gagné {payload['reward_label']} dans un coffre {rarity}.",
+            euro_delta=(Decimal(reward_value) / Decimal("100")).quantize(CENT)
+                if reward_type == "money" else Decimal("0.00"),
+            points_delta=reward_value if reward_type == "points" else 0,
+            notification_type="mystery_chest",
+            related_id=draw.id,
+        ))
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        # Un double clic ou deux requêtes simultanées ne doivent jamais créditer deux gains.
+        existing = session.query(MysteryChestOpening).filter_by(
+            user_id=user.id, day_key=today
+        ).first()
+        if not existing:
+            raise HTTPException(409, "Le coffre n'a pas pu être ouvert. Réessaie.")
+        return {
+            "ok": True,
+            "already_opened": True,
+            "draw": mystery_chest_payload(existing),
+            "levels": level_progress_payload(session, user),
+        }
+
+    session.refresh(user)
+    return {
+        "ok": True,
+        "already_opened": False,
+        "draw": payload,
+        "balance_eur": str(Decimal(user.euro_balance or 0).quantize(CENT)),
+        "points": int(user.points or 0),
+        "levels": level_progress_payload(session, user),
+    }
+
+
 CHRISTMAS_WHEEL_START = date(2026, 12, 21)
 CHRISTMAS_WHEEL_END = date(2026, 12, 25)
 CHRISTMAS_WHEEL_PRIZES = [
@@ -1778,11 +1975,13 @@ LEVEL_MILESTONE_REWARDS = {
 
 
 def level_progress_payload(session: Session, user: User):
-    xp_total = int(
+    quiz_xp = int(
         session.query(func.count(Attempt.id))
         .filter(Attempt.user_id == user.id, Attempt.correct.is_(True))
         .scalar() or 0
     )
+    # Les XP gagnés dans les coffres s'ajoutent à la progression historique des quiz.
+    xp_total = quiz_xp + int(getattr(user, "xp_bonus", 0) or 0)
     level = max(1, (xp_total // LEVEL_XP_PER_LEVEL) + 1)
     xp_in_level = xp_total % LEVEL_XP_PER_LEVEL
     claimed_ids = {
